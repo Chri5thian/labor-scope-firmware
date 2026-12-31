@@ -1,0 +1,16 @@
+# Build output
+target/
+
+# Copied or derived from Erica Synths' firmware: never commit these.
+/dump/
+/analysis/*
+!/analysis/ghidra/
+/rust/scope-core/assets/
+/rust/scope-core/tests/vectors/
+/rust/screens.png
+*.uf2
+*.bin
+
+# Downloaded tools
+/picotool/
+/picotool-*.zip
