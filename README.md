@@ -14,8 +14,9 @@ lights and display.
 ## On the computer
 
 `rust/labor-scope` shows and records the three channels on a computer over USB. It works with the
-original firmware: nothing on the Scope changes. On a real Scope it has only been tested without
-signals so far, at Time 1 ms and Scope Width x1. It reads 60 to 120 pictures per second there.
+original firmware: nothing on the Scope changes. On a real Scope it has been tested with a
+1.5 kHz sine on IN 1 so far, at Range 5 V, Time 1 ms and Scope Width x1. It reads 60 to 120 pictures
+per second there.
 
     cd rust/labor-scope
     cargo run --release -- --demo                 # the window, with made-up signals
