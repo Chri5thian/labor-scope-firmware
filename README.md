@@ -15,9 +15,11 @@ lights and display.
 
 `rust/labor-scope` shows and records the three channels on a computer over USB. It works with the
 original firmware: nothing on the Scope changes. On a real Scope it has been tested with a
-1.5 kHz sine on IN 1 so far, at Range 5 V, Time 1 ms and Scope Width x1: the volts and the
+1.5 kHz sine on channel 1 so far, at Range 5 V, Time 1 ms and Scope Width x1: the volts and the
 frequency are the same as on the Scope. It reads 60 to 120 pictures per second there. At Time 500 ms
-a recording of a 3.3 Hz sine was one unbroken wave for 40 seconds.
+a recording of a 3.3 Hz sine was one unbroken wave for 40 seconds. The ranges from 5 V to 1 V, an
+offset and channel 2 also gave the right volts. Channel 3 has no input of its own: it is the audio
+output of the Labor, so its height follows the volume there.
 
     cd rust/labor-scope
     cargo run --release -- --demo                 # the window, with made-up signals

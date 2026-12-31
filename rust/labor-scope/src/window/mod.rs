@@ -43,7 +43,7 @@ const FAINT: u32 = 0x9aa5ad;
 const RED: u32 = 0xe8402f;
 const ORANGE: u32 = 0xff9d2e;
 /// The names on the Scope's inputs.
-const INPUTS: [&str; CHANNELS] = ["IN 1", "IN 2", "EXP"];
+const INPUTS: [&str; CHANNELS] = ["CH 1", "CH 2", "CH 3"];
 const FONT: &str = "Bahnschrift";
 /// The font with the signs on window buttons, on Windows 10 and later.
 const SIGNS: &str = "Segoe MDL2 Assets";

@@ -1,7 +1,7 @@
 //! Measuring code of the Labor Scope, rewritten from its firmware v1.0.
 //!
 //! Each part is compared with the original machine code in `tests/original.rs`.
-//! Samples are signed millivolts at 48 kHz, for IN1, IN2 and EXP.
+//! Samples are signed millivolts at 48 kHz, for the two inputs and the audio output of the Labor.
 #![cfg_attr(target_os = "none", no_std)]
 
 pub mod assets;
