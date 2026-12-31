@@ -19,6 +19,8 @@ pub mod scope_view;
 pub mod screen_saver;
 pub mod screens;
 pub mod settings;
+pub mod spectrum;
+pub mod spectrum_view;
 pub mod text;
 pub mod trig;
 pub mod tuner;

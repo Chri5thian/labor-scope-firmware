@@ -130,6 +130,14 @@ impl Popup {
         self.position.update(time);
     }
 
+    /// Moves a popup at the top to the bottom while something else is drawn at the top.
+    pub fn make_room(&mut self, top_taken: bool, menu_open: bool) {
+        let target = if top_taken { 68 } else { 20 };
+        if self.position.target != target && !menu_open {
+            self.position.go(target);
+        }
+    }
+
     /// `changed` is when the knob was last turned with the menu closed.
     /// Line breaks in `text` are shown as spaces.
     pub fn draw(
