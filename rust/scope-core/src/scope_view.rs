@@ -1,0 +1,479 @@
+//! The scope screen: waveform, grid, trigger marks, and its settings.
+
+use crate::{
+    CHANNELS, GAINS, SAMPLE_RATE,
+    assets::{ARROW, SMALL, TITLE},
+    canvas::{Align, Canvas, Rotation},
+    fma, label,
+    menu::{Event, Popup, PopupStyle, Screen, SideMenu},
+    scope::{Edge, Extremes, MAX_WIDTH, Mode, Scope, Stats, TIME_STEPS, TimeBase, Trigger},
+    text::Label,
+};
+
+const SCREEN: i16 = 128;
+/// Full scale of a trace, up or down from its middle.
+const FULL_SCALE_MV: i32 = 10_000;
+const LIMIT_MV: i32 = 20_000;
+const STEP_MV: i32 = 100;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Item {
+    Run,
+    Channel,
+    Time,
+    Scroll,
+    Range,
+    Offset,
+    Coupling,
+    Show,
+    Mode,
+    Edge,
+    Level,
+    Source,
+    Pretrigger,
+    Grid,
+    Measure,
+}
+
+/// Menu texts, on one or two lines. The popup shows the second line only.
+const ITEMS: [(Item, &str, &str); 15] = [
+    (Item::Run, "", "Run"),
+    (Item::Channel, "", "Ch"),
+    (Item::Time, "", "Time"),
+    (Item::Scroll, "Win", "Pos"),
+    (Item::Range, "", "Range"),
+    (Item::Offset, "", "Offset"),
+    (Item::Coupling, "AC/DC", "Couple"),
+    (Item::Show, "", "Show"),
+    (Item::Mode, "Trig", "Mode"),
+    (Item::Edge, "Trig", "Edge"),
+    (Item::Level, "Trig", "Level"),
+    (Item::Source, "Trig", "Ch"),
+    (Item::Pretrigger, "Trig", "Pos"),
+    (Item::Grid, "", "Grid"),
+    (Item::Measure, "", "Measure"),
+];
+
+const PAIRS: [(&str, [u8; 2]); 3] = [("1+2", [0, 1]), ("1+3", [0, 2]), ("2+3", [1, 2])];
+const GRIDS: [&str; 4] = ["Off", "Cross", "Dots", "On"];
+const MEASUREMENTS: [&str; 5] = ["Vmin", "Vmax", "Vavg", "Vpp", "Vrms"];
+
+/// Where a trace is drawn: row of 0 V and pixels for full scale.
+#[derive(Clone, Copy)]
+struct Lane {
+    middle: i16,
+    half: i16,
+}
+
+const SINGLE: [Lane; 1] = [Lane { middle: 32, half: 32 }];
+const DOUBLE: [Lane; 2] = [Lane { middle: 16, half: 16 }, Lane { middle: 48, half: 16 }];
+
+impl Lane {
+    fn rows(self, mv: i32) -> i32 {
+        self.half as i32 * mv / FULL_SCALE_MV
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ScopeView {
+    pub channel: u8,
+    /// 0 shows the chosen channel, 1 to 3 one of [`PAIRS`].
+    pub show: u8,
+    pub grid: u8,
+    pub measure: u8,
+    /// Columns the shown window is moved from the middle of the captured screen.
+    pub scroll: i16,
+    menu: SideMenu,
+    popup: Popup,
+    changed: u32,
+    /// Captured screens: per channel all minima, then all maxima, as in the original's memory.
+    columns: [[i16; 2 * MAX_WIDTH]; CHANNELS],
+    stats: [Stats; CHANNELS],
+    /// First shown column. None until there is data.
+    start: Option<i16>,
+}
+
+impl ScopeView {
+    pub const fn new() -> Self {
+        Self {
+            channel: 0,
+            show: 0,
+            grid: 3,
+            measure: 0,
+            scroll: 0,
+            menu: SideMenu::new(ITEMS.len() as u8),
+            popup: Popup::new(),
+            changed: 0,
+            columns: [[0; 2 * MAX_WIDTH]; CHANNELS],
+            stats: [Stats::ZERO; CHANNELS],
+            start: None,
+        }
+    }
+
+    /// When the screen opens.
+    pub fn enter(&mut self) {
+        self.menu = SideMenu::new(ITEMS.len() as u8);
+        self.popup = Popup::new();
+    }
+
+    /// Fetches a finished screen, if there is one. Call this all the time, on every screen.
+    pub fn update(&mut self, scope: &mut Scope) {
+        let start = (scope.width / 2) as i16 + self.scroll - SCREEN / 2;
+        if scope.ready() {
+            let mut out = [Extremes::default(); MAX_WIDTH];
+            for (ch, columns) in self.columns.iter_mut().enumerate() {
+                self.stats[ch] = scope.read(ch, &mut out);
+                let (min, max) = columns.split_at_mut(MAX_WIDTH);
+                for (i, column) in out[..scope.width as usize].iter().enumerate() {
+                    (min[i], max[i]) = (column.min, column.max);
+                }
+            }
+            scope.release();
+            self.start = Some(start);
+        } else if start != self.start.unwrap_or(0) {
+            self.start = Some(start);
+        }
+    }
+
+    pub fn event(
+        &mut self,
+        event: Event,
+        scope: &mut Scope,
+        ac: &mut [bool; CHANNELS],
+        time: u32,
+    ) -> Option<Screen> {
+        match event {
+            Event::Click => self.menu.set_open(!self.menu.is_open()),
+            Event::LongPress => return Some(Screen::Menu),
+            Event::Turn(steps) if self.menu.is_open() => self.menu.turn(steps),
+            Event::Turn(steps) => {
+                self.changed = time;
+                self.change(steps, scope, ac);
+            }
+        }
+        None
+    }
+
+    fn change(&mut self, steps: i32, scope: &mut Scope, ac: &mut [bool; CHANNELS]) {
+        let ch = self.channel as usize;
+        let range = &mut scope.channels[ch].range;
+        let last_channel = CHANNELS as u8 - 1;
+        match ITEMS[self.menu.selected as usize].0 {
+            Item::Run if steps > 0 => scope.run(),
+            Item::Run => scope.stop(),
+            Item::Channel => {
+                self.channel = step(self.channel, steps, last_channel);
+                if self.show == 0 {
+                    scope.source = self.channel;
+                }
+            }
+            Item::Time => {
+                scope.time = match scope.time {
+                    TimeBase::Preset(i) => {
+                        TimeBase::Preset(step(i, steps, TIME_STEPS.len() as u8 - 1))
+                    }
+                    TimeBase::Fine(n) => TimeBase::Fine((n as i32 + steps).clamp(0, 1999) as u16),
+                }
+            }
+            Item::Scroll => {
+                let limit = (scope.width as i32 - SCREEN as i32) / 2;
+                self.scroll = (self.scroll as i32 + steps).clamp(-limit, limit) as i16;
+            }
+            Item::Range => range.gain = step(range.gain, steps, GAINS.len() as u8 - 1),
+            Item::Offset => range.offset_mv = step_mv(range.offset_mv, steps),
+            Item::Coupling => ac[ch] = step(ac[ch] as u8, steps, 1) == 1,
+            Item::Show => self.show = step(self.show, steps, PAIRS.len() as u8),
+            Item::Mode => {
+                const MODES: [Mode; 3] = [Mode::Auto, Mode::Normal, Mode::Single];
+                let old = scope.mode;
+                scope.mode = MODES[step(old as u8, steps, 2) as usize];
+                scope.unhold();
+                if scope.mode != old && scope.mode != Mode::Single && !scope.running {
+                    scope.run();
+                }
+            }
+            Item::Edge => {
+                const EDGES: [Edge; 3] = [Edge::Rising, Edge::Falling, Edge::Both];
+                scope.edge = EDGES[step(scope.edge as u8, steps, 2) as usize];
+            }
+            Item::Level => scope.level_mv = step_mv(scope.level_mv, steps),
+            Item::Source => scope.source = step(scope.source, steps, last_channel),
+            Item::Pretrigger => {
+                scope.pretrigger =
+                    (scope.pretrigger as i32 + steps).clamp(0, scope.width as i32) as u16;
+            }
+            Item::Grid => self.grid = step(self.grid, steps, GRIDS.len() as u8 - 1),
+            Item::Measure => {
+                self.measure = step(self.measure, steps, MEASUREMENTS.len() as u8 - 1);
+            }
+        }
+    }
+
+    /// Which LEDs are on: triggered, and held.
+    pub fn leds(scope: &Scope) -> (bool, bool) {
+        (
+            scope.running && scope.trigger() == Trigger::Fired,
+            !scope.running || scope.trigger() == Trigger::Held,
+        )
+    }
+
+    /// Draws the whole screen. `c` must be empty.
+    pub fn draw(&mut self, c: &mut Canvas, scope: &Scope, ac: &[bool; CHANNELS], time: u32) {
+        self.menu.update(time);
+        self.popup.update(time);
+
+        let chosen = [self.channel];
+        let (channels, lanes): (&[u8], &[Lane]) = match self.show {
+            0 => (&chosen, &SINGLE),
+            n => (&PAIRS[n as usize - 1].1, &DOUBLE),
+        };
+        if let Some(start) = self.start {
+            for (&ch, &lane) in channels.iter().zip(lanes) {
+                if scope.running {
+                    self.live_trace(c, ch as usize, lane, start);
+                } else {
+                    self.frozen_trace(c, scope, ch as usize, lane, start);
+                }
+            }
+        }
+        draw_grid(c, self.grid, lanes.len() == 1);
+        if let Some(i) = channels.iter().position(|&ch| ch == scope.source) {
+            self.trigger_marks(c, scope, lanes[i]);
+        }
+
+        let mut text = Label::default();
+        let selected = self.menu.selected as usize;
+        let value = self.value(ITEMS[selected].0, scope, ac);
+        let pinned = ITEMS[selected].0 == Item::Measure;
+        if !pinned {
+            text = label!("{}: ", ITEMS[selected].2);
+        }
+        text.push(value.as_bytes());
+        let style = PopupStyle { at_top: false, pinned };
+        self.popup.draw(c, self.menu.is_open(), style, self.changed, time, text.as_bytes());
+        self.menu.draw(c, |c, x, y, i| {
+            let (item, above, name) = ITEMS[i as usize];
+            draw_item(c, x, y, above, name, self.value(item, scope, ac).as_bytes());
+        });
+    }
+
+    fn live_trace(&self, c: &mut Canvas, ch: usize, lane: Lane, start: i16) {
+        let mut pen = Pen::new(lane);
+        for x in 0..SCREEN {
+            let i = (start + x) as usize;
+            pen.column(c, x, self.min(ch, i) as i32, self.max(ch, i) as i32);
+        }
+    }
+
+    /// A stopped screen can still be stretched in time and rescaled.
+    fn frozen_trace(&self, c: &mut Canvas, scope: &Scope, ch: usize, lane: Lane, start: i16) {
+        let samples = |time: TimeBase| (time.span() as i32 + 1) as f32;
+        let zoom = samples(scope.time) / samples(scope.captured_time);
+        let every = zoom as usize;
+        let (range, captured) = (scope.channels[ch].range, scope.channels[ch].captured_range);
+        let gain = GAINS[range.gain as usize] / GAINS[captured.gain as usize];
+        let shift = range.offset_mv.wrapping_sub(captured.offset_mv) as f32;
+        let offset = fma(gain, shift, range.offset_mv as f32 * (1.0 - gain)) as i32 as i16 as f32;
+        let from_middle = (self.scroll as i32 + (scope.width as i32 - SCREEN as i32) / 2) as f32;
+        let mut pen = Pen::new(lane);
+        for x in 0..SCREEN {
+            let from_trigger = (x as i32 - scope.pretrigger as i32) as f32;
+            let at = fma(from_trigger, zoom, scope.captured_pretrigger() as f32);
+            let at = start as f32 + fma(-from_middle, 1.0 - zoom, at);
+            let i = at as i32;
+            if !(0..scope.width as i32).contains(&i) {
+                continue;
+            }
+            let part = at - i as f32;
+            let i = i as usize;
+            let (mut min, mut max) = (self.min(ch, i) as i32, self.max(ch, i) as i32);
+            if zoom <= 1.0 {
+                let between = |a: i32, b: i16| {
+                    let v = fma(a as f32, 1.0 - part, b as f32 * part) as i32 as f32;
+                    fma(gain, v, offset) as i32
+                };
+                min = between(min, self.min(ch, i + 1));
+                max = between(max, self.max(ch, i + 1));
+            } else {
+                // Like the original, this ignores changes of range and offset.
+                for i in i + 1..i + every {
+                    min = min.min(self.min(ch, i) as i32);
+                    max = max.max(self.max(ch, i) as i32);
+                }
+            }
+            pen.column(c, x, min, max);
+        }
+    }
+
+    // Past the last column the original reads on into what follows in memory, mostly the next
+    // channel. That shows on a stopped screen that is zoomed out, so it is kept. Behind the last
+    // channel it finds the time of the last knob turn and draws a random spike: this reads zeros.
+    fn min(&self, ch: usize, i: usize) -> i16 {
+        self.columns.as_flattened().get(ch * 2 * MAX_WIDTH + i).copied().unwrap_or(0)
+    }
+
+    fn max(&self, ch: usize, i: usize) -> i16 {
+        self.min(ch, MAX_WIDTH + i)
+    }
+
+    fn trigger_marks(&self, c: &mut Canvas, scope: &Scope, lane: Lane) {
+        let selected = ITEMS[self.menu.selected as usize].0;
+        let range = scope.channels[scope.source as usize].range;
+        let level = fma(scope.level_mv as f32, GAINS[range.gain as usize], range.offset_mv as f32);
+        let y = (lane.middle as f32 - level * lane.half as f32 / FULL_SCALE_MV as f32) as i32;
+        let row = y as i16;
+        if selected == Item::Level {
+            c.dashed(0, row, SCREEN, row, 1, 2);
+        }
+        match y {
+            ..0 => c.image(0, 0, &ARROW, 0, true, Rotation::Quarter),
+            0..64 => c.image(0, row - 2, &ARROW, 1, true, Rotation::Half),
+            _ => c.image(0, 61, &ARROW, 0, true, Rotation::ThreeQuarter),
+        }
+
+        let x = scope.pretrigger as i16 + SCREEN / 2 - (scope.width / 2) as i16 - self.scroll;
+        match x {
+            ..0 => c.image(0, 0, &ARROW, 0, true, Rotation::None),
+            0..SCREEN => {
+                if selected == Item::Pretrigger {
+                    c.dashed(x, 0, x, 64, 1, 2);
+                }
+                c.image(x - 2, 0, &ARROW, 1, true, Rotation::ThreeQuarter);
+            }
+            _ => c.image(125, 0, &ARROW, 0, true, Rotation::Half),
+        }
+    }
+
+    fn value(&self, item: Item, scope: &Scope, ac: &[bool; CHANNELS]) -> Label {
+        let ch = self.channel as usize;
+        let volts = |mv: i16| label!("{:.2} V", mv as f32 / 1000.0);
+        let samples = scope.time.span() as i32 + 1;
+        let ms_per_sample = 1000.0 / SAMPLE_RATE as f32;
+        match item {
+            Item::Run => label!("{}", if scope.running { "Running" } else { "Stopped" }),
+            Item::Channel => label!("{}", ch + 1),
+            Item::Time => label!("{samples} ms"),
+            Item::Scroll if scope.width == SCREEN as u16 => label!("-"),
+            Item::Scroll => {
+                label!("{:.2}\nms", ms_per_sample * self.scroll as f32 * samples as f32)
+            }
+            Item::Range => {
+                let volts = 5.0 / GAINS[scope.channels[ch].range.gain as usize];
+                if volts < 1.0 {
+                    label!("{:.0} mV", volts * 1000.0)
+                } else {
+                    label!("{volts:.0} V")
+                }
+            }
+            Item::Offset => volts(scope.channels[ch].range.offset_mv),
+            Item::Coupling => label!("{}", if ac[ch] { "AC" } else { "DC" }),
+            Item::Show if self.show == 0 => label!("Single"),
+            Item::Show => label!("{}", PAIRS[self.show as usize - 1].0),
+            Item::Mode => label!("{:?}", scope.mode),
+            Item::Edge => label!("{:?}", scope.edge),
+            Item::Level => volts(scope.level_mv),
+            Item::Source => label!("{}", scope.source + 1),
+            Item::Pretrigger => {
+                let columns = (scope.pretrigger as i32 - scope.width as i32 / 2) as f32;
+                label!("{:.2}\nms", samples as f32 * (columns * ms_per_sample))
+            }
+            Item::Grid => label!("{}", GRIDS[self.grid as usize]),
+            Item::Measure => {
+                let s = &self.stats[ch];
+                let mv = [s.range.min, s.range.max, s.mean, s.peak_to_peak, s.rms]
+                    [self.measure as usize];
+                let name = MEASUREMENTS[self.measure as usize];
+                label!("{name}\n{:5.2} V", mv as f32 / 1000.0)
+            }
+        }
+    }
+}
+
+impl Default for ScopeView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Joins the columns of a trace, so that steep signals have no gaps.
+struct Pen {
+    lane: Lane,
+    last: (i16, i16),
+}
+
+impl Pen {
+    fn new(lane: Lane) -> Self {
+        Self { lane, last: (0, 0) }
+    }
+
+    fn column(&mut self, c: &mut Canvas, x: i16, min: i32, max: i32) {
+        let (mut low, mut high) = (self.lane.rows(min), self.lane.rows(max));
+        if x > 1 {
+            low = low.min(self.last.1 as i32);
+            high = high.max(self.last.0 as i32);
+        }
+        self.last = (low as i16, high as i16);
+        c.line(x, self.lane.middle - self.last.0, x, self.lane.middle - self.last.1, true);
+    }
+}
+
+fn step(value: u8, steps: i32, last: u8) -> u8 {
+    (value as i32 + steps).clamp(0, last as i32) as u8
+}
+
+fn step_mv(value: i16, steps: i32) -> i16 {
+    (value as i32 + steps * STEP_MV).clamp(-LIMIT_MV, LIMIT_MV) as i16
+}
+
+fn draw_grid(c: &mut Canvas, grid: u8, single: bool) {
+    let column = |c: &mut Canvas, x| c.vertical_dashes(x, 0, 64, 2, 2);
+    let row = |c: &mut Canvas, y| c.horizontal_dashes(0, y, 128, 2, 2);
+    match grid {
+        0 => return,
+        1 => column(c, 64),
+        2 => {
+            column(c, 64);
+            for x in [16, 112] {
+                c.vertical_dashes(x, 0, 64, 1, 3);
+            }
+        }
+        _ => {
+            for x in [16, 64, 112] {
+                column(c, x);
+            }
+            for x in [40, 88] {
+                c.vertical_dashes(x, 0, 64, 1, 3);
+            }
+        }
+    }
+    if single {
+        row(c, 32);
+    }
+    match (grid, single) {
+        (1, true) => {}
+        (2, true) => {
+            for y in [16, 48] {
+                c.horizontal_dashes(0, y, 128, 1, 3);
+            }
+        }
+        _ => {
+            for y in [16, 48] {
+                row(c, y);
+            }
+        }
+    }
+}
+
+/// One setting in the side menu: its name on one or two lines and its value.
+pub(crate) fn draw_item(c: &mut Canvas, x: i16, y: i16, above: &str, name: &str, value: &[u8]) {
+    let mut line = |y, text: &[u8], font| c.text(x, y, text, font, true, Align::Center);
+    if above.is_empty() {
+        line(y + 11, name.as_bytes(), &TITLE);
+    } else {
+        line(y + 6, above.as_bytes(), &TITLE);
+        line(y + 16, name.as_bytes(), &TITLE);
+    }
+    for (i, part) in value.splitn(2, |&b| b == b'\n').enumerate() {
+        line(y + 32 + 12 * i as i16, part, &SMALL);
+    }
+}

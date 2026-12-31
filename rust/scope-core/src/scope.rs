@@ -9,7 +9,7 @@ const EMPTY: Extremes = Extremes { min: 20_000, max: -20_000 };
 /// Samples per column minus one, for the preset time steps (1 to 2000).
 pub const TIME_STEPS: [u16; 11] = [0, 1, 4, 9, 19, 49, 99, 199, 499, 999, 1999];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Extremes {
     pub min: i16,
     pub max: i16,
@@ -75,6 +75,11 @@ pub struct Stats {
     pub mean: i16,
     pub peak_to_peak: i16,
     pub rms: i16,
+}
+
+impl Stats {
+    pub const ZERO: Self =
+        Self { range: Extremes { min: 0, max: 0 }, mean: 0, peak_to_peak: 0, rms: 0 };
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +215,18 @@ impl Scope {
     pub fn stop(&mut self) {
         self.running = false;
         self.trigger = Trigger::Held;
+    }
+
+    /// Leave the held state without starting, when another trigger mode is chosen.
+    pub fn unhold(&mut self) {
+        if self.trigger == Trigger::Held {
+            self.trigger = Trigger::Idle;
+        }
+    }
+
+    /// Pre-trigger columns that were in use when the shown screen was captured.
+    pub fn captured_pretrigger(&self) -> i16 {
+        self.captured_pretrigger
     }
 
     pub fn trigger(&self) -> Trigger {

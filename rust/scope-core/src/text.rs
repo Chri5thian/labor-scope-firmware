@@ -13,14 +13,18 @@ impl Label {
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes[..self.len as usize]
     }
+
+    pub fn push(&mut self, text: &[u8]) {
+        let len = self.len as usize;
+        let take = text.len().min(self.bytes.len() - len);
+        self.bytes[len..len + take].copy_from_slice(&text[..take]);
+        self.len += take as u8;
+    }
 }
 
 impl fmt::Write for Label {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        let len = self.len as usize;
-        let take = s.len().min(self.bytes.len() - len);
-        self.bytes[len..len + take].copy_from_slice(&s.as_bytes()[..take]);
-        self.len += take as u8;
+        self.push(s.as_bytes());
         Ok(())
     }
 }

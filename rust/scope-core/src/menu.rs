@@ -7,33 +7,36 @@ use crate::{
 };
 
 /// A position that moves to its target in 300 ms, slower towards the end.
+/// A move counts from the last [`Slide::update`], so from the last drawn frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Slide {
     pub now: i16,
     target: i16,
     from: i16,
     started: u32,
+    clock: u32,
     moving: bool,
 }
 
 impl Slide {
+    const REST: Self = Self { now: 0, target: 0, from: 0, started: 0, clock: 0, moving: false };
     const DURATION: u32 = 300;
 
-    /// `time` is that of the last drawn frame.
-    pub fn go(&mut self, target: i16, time: u32) {
-        *self = Self { now: self.now, target, from: self.now, started: time, moving: true };
+    pub fn go(&mut self, target: i16) {
+        *self = Self { target, from: self.now, started: self.clock, moving: true, ..*self };
     }
 
     /// Call once at the start of every frame.
     pub fn update(&mut self, time: u32) {
         const ONE: u32 = 0x10000;
+        self.clock = time;
         if !self.moving {
             return;
         }
         let elapsed = time.wrapping_sub(self.started);
         if elapsed >= Self::DURATION {
             self.now = self.target;
-            self.moving = elapsed == Self::DURATION;
+            self.moving = false;
             return;
         }
         let left = (elapsed * ONE / Self::DURATION).wrapping_sub(ONE);
@@ -57,25 +60,25 @@ impl SideMenu {
     const WIDTH: i16 = 54;
     const ITEM: i16 = HEIGHT as i16;
 
-    pub fn new(count: u8) -> Self {
-        Self { count, ..Self::default() }
+    pub const fn new(count: u8) -> Self {
+        Self { selected: 0, count, open: false, width: Slide::REST, scroll: Slide::REST }
     }
 
     pub fn is_open(&self) -> bool {
         self.open
     }
 
-    pub fn set_open(&mut self, open: bool, time: u32) {
+    pub fn set_open(&mut self, open: bool) {
         self.open = open;
-        self.width.go(if open { Self::WIDTH } else { 0 }, time);
+        self.width.go(if open { Self::WIDTH } else { 0 });
     }
 
     /// Turn of the knob while the menu is open.
-    pub fn turn(&mut self, steps: i32, time: u32) {
+    pub fn turn(&mut self, steps: i32) {
         let selected = (self.selected as i32 + steps).clamp(0, self.count as i32 - 1) as u8;
         if selected != self.selected {
             self.selected = selected;
-            self.scroll.go(selected as i16 * Self::ITEM, time);
+            self.scroll.go(selected as i16 * Self::ITEM);
         }
     }
 
@@ -117,6 +120,10 @@ pub struct PopupStyle {
 }
 
 impl Popup {
+    pub const fn new() -> Self {
+        Self { position: Slide::REST }
+    }
+
     pub fn update(&mut self, time: u32) {
         self.position.update(time);
     }
@@ -135,9 +142,9 @@ impl Popup {
         let p = &mut self.position;
         let age = time.wrapping_sub(changed);
         if p.target == p.now && (menu_open || !(age <= 1000 || style.pinned)) {
-            p.go(0, time);
+            p.go(0);
         } else if !menu_open && p.now == 0 && (age < 1000 || style.pinned) {
-            p.go(if style.at_top { 20 } else { -20 }, time);
+            p.go(if style.at_top { 20 } else { -20 });
         }
         if p.now == 0 {
             return;

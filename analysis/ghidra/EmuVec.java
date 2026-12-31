@@ -3,7 +3,7 @@ import ghidra.app.script.GhidraScript; import ghidra.app.emulator.EmulatorHelper
 import java.io.*; import java.math.BigInteger; import java.nio.*; import java.util.*;
 public class EmuVec extends GhidraScript {
   EmulatorHelper e; Random R; byte[] data; Map<Long,byte[]> special=new HashMap<>(); String out; long calls=0;
-  Map<Long,Long> bl=new HashMap<>();
+  Map<Long,Long> bl=new HashMap<>(); String trace="";
   static final long RET=0x10000100L;
   Address a(long x){return toAddr(x);}
   long r(String n){return e.readRegister(n).longValue()&0xffffffffL;} void w(String n,long v){e.writeRegister(n,BigInteger.valueOf(v&0xffffffffL));}
@@ -75,8 +75,8 @@ public class EmuVec extends GhidraScript {
     while(it.hasNext()){Instruction n=it.next(); if(n.getAddress().getOffset()==0) continue; String m=n.getMnemonicString(); if(m.equals("bl")) bl.put(n.getAddress().getOffset(),n.getFlows()[0].getOffset()&~1L); if(m.equals("bl")||m.startsWith("tb")||m.startsWith("vcvt")||m.startsWith("vfm")||m.startsWith("cdp2")||m.startsWith("ssat")||m.startsWith("usat")||m.equals("bx")||m.equals("blx")||((m.startsWith("pop")||m.startsWith("ldr")||m.startsWith("ldm"))&&n.toString().contains("pc")&&n.toString().matches(".*(\\{.*pc\\}| pc,\\[.*)"))){ try{special.put(n.getAddress().getOffset(),n.getBytes()); e.setBreakpoint(n.getAddress());}catch(Exception x){throw new RuntimeException(x);} } } }
   void call(long fn,long... args) throws Exception { calls++; for(int i=0;i<args.length;i++) if(i<4) w("r"+i,args[i]); else w32(0x20080000L+4*(i-4),(int)args[i]); w("sp",0x20080000L); w("lr",RET|1);
     boolean ok=e.run(a(fn),getInstructionAt(a(fn)),monitor);
-    while(true){ long pc=e.getExecutionAddress().getOffset(); byte[] b=special.get(pc); if(b==null) throw new Exception("stopped at "+Long.toHexString(pc)+" "+e.getLastError());
-      do{ pc=sp(b,pc); }while((b=special.get(pc))!=null);
+    while(true){ long pc=e.getExecutionAddress().getOffset(); byte[] b=special.get(pc); if(b==null) throw new Exception("after "+trace+" stopped at "+Long.toHexString(pc)+" "+e.getLastError());
+      do{ trace=Long.toHexString(pc)+" "+(trace.length()>60?trace.substring(0,60):trace); pc=sp(b,pc); }while((b=special.get(pc))!=null);
       if(pc==RET) return; w("pc",pc); ok=e.run(monitor); } }
   void reset(){ wr(0x20000110L,data); wr(0x200028e0L,new byte[0x2002a500-0x200028e0]); }
   DataOutputStream open(String n) throws Exception { return new DataOutputStream(new BufferedOutputStream(new FileOutputStream(out+"/"+n+".bin"))); }

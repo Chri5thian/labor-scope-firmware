@@ -10,6 +10,7 @@ pub mod input;
 pub mod lissajous;
 pub mod menu;
 pub mod scope;
+pub mod scope_view;
 pub mod screens;
 pub mod text;
 pub mod tuner;
