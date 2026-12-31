@@ -5,12 +5,41 @@ Erica Synths x Moritz Klein EDU DIY Labor. Unofficial and unfinished.
 
 **There is no hardware code yet, so this cannot be put on a Scope.**
 
-Done in `rust/scope-core`: input calibration and AC coupling, scope capture and trigger,
-voltmeter, tuner, X/Y view and scope screens with their menus, for the X/Y view, all drawing functions, the start screen
-and the save/load screens.
+Done in `rust/scope-core`: input calibration and AC coupling, scope capture and trigger, all
+screens with their menus, the settings, the calibration wizard and all drawing functions.
 
-To do: the other screens and menus, the spectrum, settings storage, USB, and the drivers for
-the inputs, knob and display.
+To do: the program around it, settings storage, USB, and the drivers for the inputs, knob,
+lights and display.
+
+## On the computer
+
+`rust/labor-scope` shows and records the three channels on a computer over USB. It works with the
+original firmware: nothing on the Scope changes. It has only been tested with a stand-in for the
+Scope and with made-up signals so far, not with a real Scope.
+
+    cd rust/labor-scope
+    cargo run --release -- --demo                 # the window, with made-up signals
+    cargo run --release                           # the window, with a connected Scope
+    cargo run --release -- watch                  # live in the terminal
+    cargo run --release -- measure --json         # one measurement
+    cargo run --release -- record take.csv        # record until Ctrl+C
+    cargo run --release -- mcp                    # MCP server, for AI assistants
+
+- Open the Scope screen on the Labor Scope: only then does it send new pictures.
+- The Scope does not send its settings. Give the same Range, Offset, Time and Width as on the
+  Scope, or the volts and times are wrong. If it is stopped: as they were when it stopped.
+- The Scope does not hold its picture while it is read, so a picture can show parts of two. The
+  program says so, and the last column of a recording (`torn`) marks them. Stop the Scope for a
+  clean one.
+- At slow Time settings (500 ms and up, or as set by "Trig Off T") the Scope draws column by
+  column over its last picture. A recording then has each picture once, when it is full.
+- A mean, RMS or frequency is left out when the Time setting is too slow for the signal.
+- It sends separate pictures with gaps between them, so a recording is a CSV file with pictures,
+  not continuous sound. One picture can also be saved as a WAV file.
+- `--no-default-features` builds it without the window.
+
+In the window: turn a knob by dragging, scrolling or with the arrow keys, click a jack to show or
+hide its channel. Keys: R record, S save the picture, H hold, O overlay, 1 to 3 channels.
 
 ## Files that are not in this repository
 
@@ -31,5 +60,9 @@ This replays the recordings. Every result and every pixel must be the same as th
 
 ## Known differences from the original
 
-- Scope screen, stopped and zoomed out as far as possible: the original reads past its
-  measurements and draws a random spike from its clock on channels 2 and 3. This version does not.
+- Scope screen, zoomed out or scrolled as far as possible: the original can read past its
+  measurements and then draws random spikes from other variables. This version does not.
+- Scope screen, stopped at a fine Time setting above 10 and then set to a preset: the original reads
+  past its table of times. This version uses the slowest preset.
+- Spectrum screen, 16 or more knob steps at once on the highest frequency or the block size: the
+  result can be another one than the original's.

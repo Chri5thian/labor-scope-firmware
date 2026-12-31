@@ -1,0 +1,201 @@
+//! What the Scope sends: the picture on its scope screen, as the lowest and highest value per
+//! column. The range, offset and time are not in it, so [`Setup`] has to say them.
+
+use rmcp::schemars;
+
+pub const CHANNELS: usize = 3;
+pub const COLUMNS: usize = 512;
+/// Bytes of one whole picture.
+pub const BYTES: usize = CHANNELS * 2 * COLUMNS * 2;
+/// Samples per second. The Scope aims for 48000, but its clock divider gives this.
+pub const SAMPLE_RATE: f64 = 48_000_000.0 / 333.0 / 3.0;
+/// The Scope's Range settings, in volts per grid line.
+pub const RANGES: [f32; 8] = [5.0, 4.0, 3.0, 2.0, 1.0, 0.5, 0.2, 0.1];
+pub const WIDTHS: [usize; 3] = [128, 256, 512];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trace {
+    /// Lowest and highest value per column, in millivolts after range and offset.
+    columns: Box<[[[i16; COLUMNS]; 2]; CHANNELS]>,
+    /// The Scope captured a new picture during the transfer, so parts can be of two pictures.
+    pub torn: bool,
+}
+
+impl Trace {
+    pub fn from_bytes(bytes: &[u8; BYTES]) -> Self {
+        let mut values = bytes.as_chunks().0.iter().map(|b| i16::from_le_bytes(*b));
+        let mut columns = Box::new([[[0; COLUMNS]; 2]; CHANNELS]);
+        for (to, from) in columns.as_flattened_mut().as_flattened_mut().iter_mut().zip(&mut values)
+        {
+            *to = from;
+        }
+        Self { columns, torn: false }
+    }
+
+    /// Whether the values are the same, torn or not.
+    pub fn same_picture(&self, other: &Self) -> bool {
+        self.columns == other.columns
+    }
+
+    /// The last column that the Scope has drawn since `before`, if it is drawing column by
+    /// column: then the columns that differ are close to each other.
+    pub fn drawn_since(&self, before: &Self, width: usize) -> Option<usize> {
+        let differs = |&i: &usize| {
+            self.columns
+                .as_flattened()
+                .iter()
+                .zip(before.columns.as_flattened())
+                .any(|(a, b)| a[i] != b[i])
+        };
+        let changed: Vec<_> = (0..width).filter(differs).collect();
+        // The drawing starts over at the left, so the last one comes before the largest gap.
+        let gap = |&i: &usize| {
+            let next = changed[(i + 1) % changed.len()];
+            (next + width - changed[i] - 1) % width
+        };
+        let last = (0..changed.len()).max_by_key(gap)?;
+        (width - gap(&last) <= width / 2).then_some(changed[last])
+    }
+
+    /// Replaces the columns up to and including `last` by those of `other`.
+    pub fn copy_until(&mut self, last: usize, other: &Self) {
+        let to = self.columns.as_flattened_mut().iter_mut();
+        for (to, from) in to.zip(other.columns.as_flattened()) {
+            to[..=last].copy_from_slice(&from[..=last]);
+        }
+    }
+
+    /// The Scope sends 16 bits, and cuts off what does not fit.
+    pub fn clipped(&self, channel: usize, setup: &Setup) -> bool {
+        let limits = [i16::MIN, i16::MAX];
+        self.columns[channel].iter().any(|v| v[..setup.width].iter().any(|v| limits.contains(v)))
+    }
+
+    /// Lowest and highest volts per column at the input of `channel`.
+    pub fn volts(&self, channel: usize, setup: &Setup) -> impl Iterator<Item = (f32, f32)> {
+        let [low, high] = &self.columns[channel];
+        let Input { range, offset } = setup.inputs[channel];
+        // The Scope scales by 5 V / range and then adds the offset.
+        let volts = move |v: i16| (v as f32 / 1000.0 - offset) * (range / RANGES[0]);
+        low.iter().zip(high).take(setup.width).map(move |(&l, &h)| (volts(l), volts(h)))
+    }
+}
+
+/// How one channel is set on the Scope.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Input {
+    /// Volts per grid line, one of [`RANGES`].
+    pub range: f32,
+    pub offset: f32,
+}
+
+/// The settings on the Scope that it does not send.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Setup {
+    pub inputs: [Input; CHANNELS],
+    /// The Time setting in milliseconds, which is also the samples per column.
+    pub time_ms: u16,
+    /// Columns in use, one of [`WIDTHS`].
+    pub width: usize,
+}
+
+impl Default for Setup {
+    /// The Scope's own start values.
+    fn default() -> Self {
+        Self {
+            inputs: [Input { range: RANGES[0], offset: 0.0 }; CHANNELS],
+            time_ms: 1,
+            width: COLUMNS,
+        }
+    }
+}
+
+impl Setup {
+    pub fn seconds_per_column(&self) -> f64 {
+        self.time_ms as f64 / SAMPLE_RATE
+    }
+}
+
+/// Measurements of one channel over the whole picture, in volts and hertz.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, schemars::JsonSchema)]
+pub struct Measured {
+    pub min: f32,
+    pub max: f32,
+    pub peak_to_peak: f32,
+    /// None if the Time setting is too slow for this signal: there is only a lowest and a highest
+    /// value per column, and the mean can be too far from their middle. The same goes for `rms`
+    /// and `frequency`.
+    pub mean: Option<f32>,
+    pub rms: Option<f32>,
+    /// Also None without at least two whole periods.
+    pub frequency: Option<f64>,
+    /// The signal is larger than the Range setting allows, so the real minimum or maximum is
+    /// further out.
+    pub clipped: bool,
+}
+
+/// Volts of noise in a quiet signal. Smaller differences do not count.
+const NOISE: f64 = 0.05;
+
+impl Measured {
+    pub fn new(trace: &Trace, channel: usize, setup: &Setup) -> Self {
+        let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+        let (mut sum, mut heights) = (0.0f64, 0.0f64);
+        let (mut least, mut most) = (0.0f64, 0.0f64);
+        let mut middles = Vec::with_capacity(setup.width);
+        for (low, high) in trace.volts(channel, setup) {
+            (min, max) = (min.min(low), max.max(high));
+            let (low, high) = (low as f64, high as f64);
+            let middle = (low + high) / 2.0;
+            sum += middle;
+            heights += high - low;
+            // The squares of the values nearest to and furthest from zero.
+            least += low.max(-high).max(0.0).powi(2);
+            most += low.abs().max(high.abs()).powi(2);
+            middles.push(middle);
+        }
+        let count = middles.len() as f64;
+        let clipped = trace.clipped(channel, setup);
+        // The signal can be anywhere between the lowest and highest value of a column.
+        let unknown = heights / count;
+        let sure = |unknown: f64, allowed: f64| unknown <= allowed.max(NOISE);
+        let peak_to_peak = (max - min) as f64;
+        let mean = sum / count;
+        let (least, most) = ((least / count).sqrt(), (most / count).sqrt());
+        let rms = (least + most) / 2.0;
+        Self {
+            min,
+            max,
+            peak_to_peak: max - min,
+            mean: (!clipped && sure(unknown, (peak_to_peak / 20.0).max(mean.abs() / 10.0)))
+                .then_some(mean as f32),
+            rms: (!clipped && sure(most - least, rms / 5.0)).then_some(rms as f32),
+            frequency: periods_per_column(&middles)
+                .filter(|_| sure(unknown, peak_to_peak / 4.0))
+                .map(|f| f / setup.seconds_per_column()),
+            clipped,
+        }
+    }
+}
+
+/// Counts rising crossings of the middle. A crossing only counts after the signal was in its
+/// lowest quarter, so noise does not add any.
+fn periods_per_column(values: &[f64]) -> Option<f64> {
+    let (low, high) = values.iter().fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+    if high - low < NOISE {
+        return None;
+    }
+    let (middle, quarter) = ((low + high) / 2.0, low + (high - low) / 4.0);
+    let mut armed = false;
+    let mut crossings = Vec::new();
+    for (i, pair) in values.windows(2).enumerate() {
+        armed |= pair[0] < quarter;
+        if armed && pair[1] >= middle {
+            let part = ((middle - pair[0]) / (pair[1] - pair[0])).clamp(0.0, 1.0);
+            crossings.push(i as f64 + part);
+            armed = false;
+        }
+    }
+    let (first, last) = (crossings.first()?, crossings.last()?);
+    (crossings.len() > 2).then(|| (crossings.len() - 1) as f64 / (last - first))
+}

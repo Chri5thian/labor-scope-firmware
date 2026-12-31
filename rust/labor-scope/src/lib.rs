@@ -1,0 +1,10 @@
+//! Reads the channels of a Labor Scope over USB. The window, the command line and the MCP
+//! server all use this.
+
+pub mod cli;
+pub mod link;
+pub mod mcp;
+pub mod record;
+pub mod trace;
+#[cfg(feature = "window")]
+pub mod window;
