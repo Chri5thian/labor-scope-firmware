@@ -8,13 +8,16 @@ pub mod assets;
 pub mod canvas;
 pub mod input;
 pub mod lissajous;
+pub mod lissajous_view;
 pub mod menu;
 pub mod scope;
 pub mod scope_view;
 pub mod screens;
 pub mod text;
 pub mod tuner;
+pub mod tuner_view;
 pub mod voltmeter;
+pub mod voltmeter_view;
 
 pub const CHANNELS: usize = 3;
 pub const SAMPLE_RATE: u32 = 48_000;

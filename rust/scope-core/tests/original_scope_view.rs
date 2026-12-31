@@ -85,12 +85,8 @@ fn replay(name: &str) {
                         scope.mode,
                         log[log.len().saturating_sub(12)..].join(" ")
                     );
-                    let (triggered, held) = ScopeView::leds(&scope);
-                    assert_eq!(
-                        (triggered, held),
-                        (leds.0 == 0, leds.1 == 0),
-                        "LEDs {leds:x?}: {at}"
-                    );
+                    let (a, b) = ScopeView::leds(&scope);
+                    assert_eq!((a.into(), b.into()), leds, "LEDs {leds:x?}: {at}");
                     assert_eq!(scope.trigger() as u8, trigger, "trigger state: {at}");
                     assert!(c.pixels[..] == want[..], "{at}\n{}", picture(&c.pixels, &want));
                     pictures += 1;

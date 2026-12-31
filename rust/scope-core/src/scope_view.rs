@@ -5,7 +5,7 @@ use crate::{
     assets::{ARROW, SMALL, TITLE},
     canvas::{Align, Canvas, Rotation},
     fma, label,
-    menu::{Event, Popup, PopupStyle, Screen, SideMenu},
+    menu::{Event, Popup, PopupStyle, Screen, SideMenu, step, step_wide},
     scope::{Edge, Extremes, MAX_WIDTH, Mode, Scope, Stats, TIME_STEPS, TimeBase, Trigger},
     text::Label,
 };
@@ -54,8 +54,9 @@ const ITEMS: [(Item, &str, &str); 15] = [
     (Item::Measure, "", "Measure"),
 ];
 
-const PAIRS: [(&str, [u8; 2]); 3] = [("1+2", [0, 1]), ("1+3", [0, 2]), ("2+3", [1, 2])];
-const GRIDS: [&str; 4] = ["Off", "Cross", "Dots", "On"];
+/// Two channels to show together.
+pub(crate) const PAIRS: [(&str, [u8; 2]); 3] = [("1+2", [0, 1]), ("1+3", [0, 2]), ("2+3", [1, 2])];
+pub(crate) const GRIDS: [&str; 4] = ["Off", "Cross", "Dots", "On"];
 const MEASUREMENTS: [&str; 5] = ["Vmin", "Vmax", "Vavg", "Vpp", "Vrms"];
 
 /// Where a trace is drawn: row of 0 V and pixels for full scale.
@@ -158,6 +159,7 @@ impl ScopeView {
         let ch = self.channel as usize;
         let range = &mut scope.channels[ch].range;
         let last_channel = CHANNELS as u8 - 1;
+        let wide = |value: u8, last: u8| step_wide(value as i16, steps, 0..=last as i16) as u8;
         match ITEMS[self.menu.selected as usize].0 {
             Item::Run if steps > 0 => scope.run(),
             Item::Run => scope.stop(),
@@ -169,24 +171,24 @@ impl ScopeView {
             }
             Item::Time => {
                 scope.time = match scope.time {
-                    TimeBase::Preset(i) => {
-                        TimeBase::Preset(step(i, steps, TIME_STEPS.len() as u8 - 1))
+                    TimeBase::Preset(i) => TimeBase::Preset(wide(i, TIME_STEPS.len() as u8 - 1)),
+                    TimeBase::Fine(n) => {
+                        TimeBase::Fine(step_wide(n as i16, steps, 0..=1999) as u16)
                     }
-                    TimeBase::Fine(n) => TimeBase::Fine((n as i32 + steps).clamp(0, 1999) as u16),
                 }
             }
             Item::Scroll => {
-                let limit = (scope.width as i32 - SCREEN as i32) / 2;
-                self.scroll = (self.scroll as i32 + steps).clamp(-limit, limit) as i16;
+                let limit = (scope.width as i16 - SCREEN) / 2;
+                self.scroll = step_wide(self.scroll, steps, -limit..=limit);
             }
-            Item::Range => range.gain = step(range.gain, steps, GAINS.len() as u8 - 1),
+            Item::Range => range.gain = wide(range.gain, GAINS.len() as u8 - 1),
             Item::Offset => range.offset_mv = step_mv(range.offset_mv, steps),
             Item::Coupling => ac[ch] = step(ac[ch] as u8, steps, 1) == 1,
             Item::Show => self.show = step(self.show, steps, PAIRS.len() as u8),
             Item::Mode => {
                 const MODES: [Mode; 3] = [Mode::Auto, Mode::Normal, Mode::Single];
                 let old = scope.mode;
-                scope.mode = MODES[step(old as u8, steps, 2) as usize];
+                scope.mode = MODES[wide(old as u8, 2) as usize];
                 scope.unhold();
                 if scope.mode != old && scope.mode != Mode::Single && !scope.running {
                     scope.run();
@@ -194,13 +196,13 @@ impl ScopeView {
             }
             Item::Edge => {
                 const EDGES: [Edge; 3] = [Edge::Rising, Edge::Falling, Edge::Both];
-                scope.edge = EDGES[step(scope.edge as u8, steps, 2) as usize];
+                scope.edge = EDGES[wide(scope.edge as u8, 2) as usize];
             }
             Item::Level => scope.level_mv = step_mv(scope.level_mv, steps),
-            Item::Source => scope.source = step(scope.source, steps, last_channel),
+            Item::Source => scope.source = wide(scope.source, last_channel),
             Item::Pretrigger => {
                 scope.pretrigger =
-                    (scope.pretrigger as i32 + steps).clamp(0, scope.width as i32) as u16;
+                    step_wide(scope.pretrigger as i16, steps, 0..=scope.width as i16) as u16;
             }
             Item::Grid => self.grid = step(self.grid, steps, GRIDS.len() as u8 - 1),
             Item::Measure => {
@@ -209,12 +211,14 @@ impl ScopeView {
         }
     }
 
-    /// Which LEDs are on: triggered, and held.
-    pub fn leds(scope: &Scope) -> (bool, bool) {
-        (
-            scope.running && scope.trigger() == Trigger::Fired,
-            !scope.running || scope.trigger() == Trigger::Held,
-        )
+    /// PWM compare values for the two LED pins: 0 is always low, 255 is high.
+    pub fn leds(scope: &Scope) -> (u8, u8) {
+        match scope.trigger() {
+            _ if !scope.running => (255, 0),
+            Trigger::Held => (255, 0),
+            Trigger::Fired => (0, 255),
+            Trigger::Idle | Trigger::Armed => (255, 255),
+        }
     }
 
     /// Draws the whole screen. `c` must be empty.
@@ -357,14 +361,7 @@ impl ScopeView {
             Item::Scroll => {
                 label!("{:.2}\nms", ms_per_sample * self.scroll as f32 * samples as f32)
             }
-            Item::Range => {
-                let volts = 5.0 / GAINS[scope.channels[ch].range.gain as usize];
-                if volts < 1.0 {
-                    label!("{:.0} mV", volts * 1000.0)
-                } else {
-                    label!("{volts:.0} V")
-                }
-            }
+            Item::Range => range_text(scope.channels[ch].range.gain),
             Item::Offset => volts(scope.channels[ch].range.offset_mv),
             Item::Coupling => label!("{}", if ac[ch] { "AC" } else { "DC" }),
             Item::Show if self.show == 0 => label!("Single"),
@@ -417,12 +414,14 @@ impl Pen {
     }
 }
 
-fn step(value: u8, steps: i32, last: u8) -> u8 {
-    (value as i32 + steps).clamp(0, last as i32) as u8
+fn step_mv(value: i16, steps: i32) -> i16 {
+    (value as i32 + steps.wrapping_mul(STEP_MV) as i16 as i32).clamp(-LIMIT_MV, LIMIT_MV) as i16
 }
 
-fn step_mv(value: i16, steps: i32) -> i16 {
-    (value as i32 + steps * STEP_MV).clamp(-LIMIT_MV, LIMIT_MV) as i16
+/// Volts from the middle to the edge of the screen.
+pub(crate) fn range_text(gain: u8) -> Label {
+    let volts = 5.0 / GAINS[gain as usize];
+    if volts < 1.0 { label!("{:.0} mV", volts * 1000.0) } else { label!("{volts:.0} V") }
 }
 
 fn draw_grid(c: &mut Canvas, grid: u8, single: bool) {

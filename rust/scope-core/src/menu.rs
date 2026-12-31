@@ -1,6 +1,8 @@
 //! Parts that several screens share: the side menu that slides in from the right, and the
 //! popup that shows a value while it is being changed. Times are in milliseconds.
 
+use core::ops::RangeInclusive;
+
 use crate::{
     assets::SMALL,
     canvas::{Align, Canvas, HEIGHT, Rect, WIDTH},
@@ -186,4 +188,14 @@ pub enum Screen {
     Calibration = 10,
     ScreenSaver = 11,
     Factory = 12,
+}
+
+/// Turns a setting of 0 to `last`, with the original's 8-bit arithmetic.
+pub(crate) fn step(value: u8, steps: i32, last: u8) -> u8 {
+    (value.wrapping_add(steps as u8) as i8).clamp(0, last as i8) as u8
+}
+
+/// The same for settings that the original keeps in 16 bits.
+pub(crate) fn step_wide(value: i16, steps: i32, limits: RangeInclusive<i16>) -> i16 {
+    value.wrapping_add(steps as i16).clamp(*limits.start(), *limits.end())
 }
