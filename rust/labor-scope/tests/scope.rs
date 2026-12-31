@@ -11,7 +11,7 @@ use std::{
 use labor_scope::{
     link::{Link, Source},
     record::{Recorded, Recorder, record, save},
-    trace::{BYTES, COLUMNS, Input, Measured, SAMPLE_RATE, Setup, Trace},
+    trace::{BYTES, CHANNELS, COLUMNS, Input, Measured, SAMPLE_RATE, Setup, Trace},
 };
 
 /// The request logic of the firmware: a flag instead of a queue, and no reply to "next"
@@ -104,7 +104,8 @@ fn reads_a_picture() {
         let trace = link.read().unwrap();
         assert_eq!(trace, parse(&marked(0)));
         assert!(!trace.torn);
-        let volts: Vec<_> = trace.volts(1, &Setup::default()).collect();
+        let setup = Setup { time_ms: 2, ..Setup::default() };
+        let volts: Vec<_> = trace.volts(1, &setup).collect();
         assert_eq!((volts.len(), volts[0], volts[511]), (512, (2.0, 3.0), (2.511, 3.511)));
     }
 }
@@ -336,7 +337,7 @@ fn only_the_width_in_use_counts() {
 #[test]
 fn saves_csv() {
     let path = temporary("one.csv");
-    let setup = Setup { width: 128, ..Setup::default() };
+    let setup = Setup { width: 128, time_ms: 2, ..Setup::default() };
     save(&path, &parse(&marked(0)), &setup, false).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     let lines: Vec<_> = text.lines().collect();
@@ -345,7 +346,7 @@ fn saves_csv() {
         lines[0],
         "picture,received_s,time_s,ch1_min_v,ch1_max_v,ch2_min_v,ch2_max_v,ch3_min_v,ch3_max_v,torn"
     );
-    assert_eq!(lines[2], "0,0.0000,0.0000208,0.0010,1.0010,2.0010,3.0010,4.0010,5.0010,0");
+    assert_eq!(lines[2], "0,0.0000,0.0000416,0.0010,1.0010,2.0010,3.0010,4.0010,5.0010,0");
     let again = save(&path, &parse(&marked(0)), &setup, false).unwrap_err();
     assert!(again.to_string().contains("already exists"), "{again}");
     // Nothing of a longer old file stays.
@@ -357,7 +358,7 @@ fn saves_csv() {
     assert_eq!(text.lines().count(), 129);
     assert_eq!(
         text.lines().nth(2),
-        Some("0,0.0000,0.0000208,0.0020,1.0020,2.0020,3.0020,4.0020,5.0020,1")
+        Some("0,0.0000,0.0000416,0.0020,1.0020,2.0020,3.0020,4.0020,5.0020,1")
     );
     fs::remove_file(path).unwrap();
 }
@@ -454,6 +455,43 @@ fn a_recording_has_each_picture_once_and_at_once() {
     let clipped = parse(&picture(|_, _, _| i16::MAX));
     recorder.add(&clipped).unwrap();
     assert_eq!(recorder.finish().unwrap(), Recorded { pictures: 3, torn: 1, clipped: 1 });
+    fs::remove_file(path).unwrap();
+}
+
+/// The Scope makes pictures of 1 ms per grid line faster than it sends them.
+#[test]
+fn one_sample_per_column_is_never_mixed() {
+    // Every part is of another picture, and shows its number.
+    let mut bytes = [0; BYTES];
+    for (i, value) in bytes.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        *value = (9 - (i / 384) as i16).to_le_bytes();
+    }
+    let trace = parse(&bytes);
+    for width in [128, 256] {
+        let setup = Setup { width, ..Setup::default() };
+        for channel in 0..CHANNELS {
+            let values: Vec<_> = trace.volts(channel, &setup).collect();
+            assert!(values.iter().all(|v| *v == values[0] && v.0 == v.1), "{channel}: {values:?}");
+        }
+    }
+    let slower = Setup { time_ms: 2, ..Setup::default() };
+    assert!((0..CHANNELS).all(|ch| trace.volts(ch, &slower).all(|(low, high)| low <= high)));
+}
+
+#[test]
+fn finds_the_width() {
+    let noise = |width: usize| parse(&picture(|_, _, i| if i < width { i as i16 % 5 } else { 0 }));
+    for width in [128, 256, 512] {
+        assert_eq!(noise(width).used_width(), width);
+        assert_eq!(Setup::default().fitted(&noise(width)).width, width);
+    }
+    let narrow = Setup { width: 128, ..Setup::default() };
+    assert_eq!(narrow.fitted(&noise(512)).width, 128, "older columns can still be there");
+    assert_eq!(parse(&[0; BYTES]).used_width(), COLUMNS, "nothing to see yet");
+
+    let path = temporary("width.csv");
+    record(&path, || Ok(noise(128)), &Setup::default(), Duration::ZERO, false, |_| true).unwrap();
+    assert_eq!(recorded(&path).0, [128]);
     fs::remove_file(path).unwrap();
 }
 

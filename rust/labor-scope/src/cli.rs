@@ -128,7 +128,7 @@ struct Settings {
     /// Time in milliseconds
     #[arg(long, global = true, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..=2000))]
     time: u16,
-    /// Scope width in columns: 128, 256 or 512
+    /// Scope width in columns: 128, 256 or 512. Set by itself if the Scope uses fewer
     #[arg(long, global = true, default_value_t = COLUMNS, value_parser = width)]
     width: usize,
 }
@@ -205,7 +205,7 @@ pub fn run() -> io::Result<()> {
             ratatui::run(|terminal| {
                 loop {
                     let trace = source.read()?;
-                    terminal.draw(|frame| draw(frame, &trace, &setup))?;
+                    terminal.draw(|frame| draw(frame, &trace, &setup.fitted(&trace)))?;
                     while event::poll(Duration::ZERO)? {
                         if let Event::Key(key) = event::read()?
                             && closes(key)
@@ -228,6 +228,7 @@ pub fn run() -> io::Result<()> {
         }
         Command::Measure { json } => {
             let trace = connection.open()?.read()?;
+            let setup = setup.fitted(&trace);
             let channels: [_; CHANNELS] =
                 std::array::from_fn(|ch| Measured::new(&trace, ch, &setup));
             if json {
@@ -241,6 +242,7 @@ pub fn run() -> io::Result<()> {
         }
         Command::Save { file, overwrite } => {
             let trace = connection.open()?.read()?;
+            let setup = setup.fitted(&trace);
             save(&file, &trace, &setup, overwrite)?;
             eprintln!("Saved {}", file.display());
             warn(one(&trace, &setup));
@@ -279,9 +281,10 @@ fn one(trace: &Trace, setup: &Setup) -> Recorded {
 fn warn(Recorded { pictures, torn, clipped }: Recorded) {
     if torn > 0 {
         eprintln!(
-            "{torn} of {pictures} changed while they were read and can show parts of two \
-             pictures. For a clean one, stop the Scope (Run: Stopped), and do not turn its other \
-             settings after that."
+            "{torn} of {pictures} changed while they were read, as the Scope can make them faster \
+             than it sends them. The channels can be from different moments, and above Time 1 ms \
+             or at Width x4 one channel can show parts of two pictures. For a clean one, stop the \
+             Scope (Run: Stopped), and do not turn its other settings after that."
         );
     }
     if clipped > 0 {

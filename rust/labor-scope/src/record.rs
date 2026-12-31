@@ -196,7 +196,7 @@ pub fn record(
 ) -> io::Result<Recorded> {
     // Before the file, so that a silent Scope does not leave an empty one.
     let first = read()?;
-    let mut recorder = Recorder::create(path, *setup, overwrite)?;
+    let mut recorder = Recorder::create(path, setup.fitted(&first), overwrite)?;
     recorder.add(&first)?;
     while recorder.elapsed() < length && !stop(recorder.done) {
         match read() {

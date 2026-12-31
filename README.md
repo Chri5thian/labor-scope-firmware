@@ -14,8 +14,8 @@ lights and display.
 ## On the computer
 
 `rust/labor-scope` shows and records the three channels on a computer over USB. It works with the
-original firmware: nothing on the Scope changes. It has only been tested with a stand-in for the
-Scope and with made-up signals so far, not with a real Scope.
+original firmware: nothing on the Scope changes. On a real Scope it has only been tested without
+signals so far, at Time 1 ms and Scope Width x1. It reads 60 to 120 pictures per second there.
 
     cd rust/labor-scope
     cargo run --release -- --demo                 # the window, with made-up signals
@@ -26,11 +26,13 @@ Scope and with made-up signals so far, not with a real Scope.
     cargo run --release -- mcp                    # MCP server, for AI assistants
 
 - Open the Scope screen on the Labor Scope: only then does it send new pictures.
-- The Scope does not send its settings. Give the same Range, Offset, Time and Width as on the
-  Scope, or the volts and times are wrong. If it is stopped: as they were when it stopped.
-- The Scope does not hold its picture while it is read, so a picture can show parts of two. The
-  program says so, and the last column of a recording (`torn`) marks them. Stop the Scope for a
-  clean one.
+- The Scope does not send its settings. Give the same Range, Offset and Time as on the Scope, or
+  the volts and times are wrong. If it is stopped: as they were when it stopped. The Width shows in
+  the picture, unless the Scope used a larger one since it was switched on.
+- The Scope does not hold its picture while it is read, and at fast Time settings it makes new ones
+  faster than it sends them. The channels are then from different moments. At Time 1 ms and up to
+  Width x2 each channel is still one picture, otherwise it can show parts of two. The program says
+  so, and the last column of a recording (`torn`) marks them. Stop the Scope for a clean one.
 - At slow Time settings (500 ms and up, or as set by "Trig Off T") the Scope draws column by
   column over its last picture. A recording then has each picture once, when it is full.
 - A mean, RMS or frequency is left out when the Time setting is too slow for the signal.

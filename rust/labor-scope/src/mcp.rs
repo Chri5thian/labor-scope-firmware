@@ -38,7 +38,7 @@ struct Settings {
     offset: Option<Vec<f32>>,
     /// The Time setting in milliseconds, 1 to 2000.
     time_ms: Option<u16>,
-    /// The Scope Width setting in columns: 128, 256 or 512.
+    /// The Scope Width setting in columns: 128, 256 or 512. Set by itself if the Scope uses fewer.
     width: Option<usize>,
     /// Everything else, to refuse it: a misspelled setting would give wrong volts.
     #[serde(flatten)]
@@ -177,6 +177,7 @@ impl Server {
     ) -> Result<Json<Picture>, String> {
         let setup = settings.setup(self.setup)?;
         let trace = with_scope(&self.connection, Source::read).await?;
+        let setup = setup.fitted(&trace);
         let channel = |ch| {
             let points = trace.volts(ch, &setup).take(if waveform { setup.width } else { 0 });
             let (low, high) = points.unzip();
@@ -198,6 +199,7 @@ impl Server {
         let (path, setup) = (full(path)?, settings.setup(self.setup)?);
         with_scope(&self.connection, move |source| {
             let trace = source.read()?;
+            let setup = setup.fitted(&trace);
             record::save(&path, &trace, &setup, overwrite)?;
             let clipped = record::clipped(&trace, &setup) as usize;
             Ok(Json(Saved { path, pictures: 1, torn: trace.torn as usize, clipped }))

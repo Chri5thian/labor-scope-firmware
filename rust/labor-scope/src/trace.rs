@@ -65,6 +65,17 @@ impl Trace {
         }
     }
 
+    /// The Scope Width setting as far as it shows: columns that were never in use are exactly 0,
+    /// and a real input always has some noise.
+    pub fn used_width(&self) -> usize {
+        let rows = self.columns.as_flattened();
+        let empty = |from: usize| rows.iter().all(|row| row[from..].iter().all(|v| *v == 0));
+        if empty(0) {
+            return COLUMNS;
+        }
+        WIDTHS.into_iter().find(|width| empty(*width)).unwrap_or(COLUMNS)
+    }
+
     /// The Scope sends 16 bits, and cuts off what does not fit.
     pub fn clipped(&self, channel: usize, setup: &Setup) -> bool {
         let limits = [i16::MIN, i16::MAX];
@@ -73,11 +84,20 @@ impl Trace {
 
     /// Lowest and highest volts per column at the input of `channel`.
     pub fn volts(&self, channel: usize, setup: &Setup) -> impl Iterator<Item = (f32, f32)> {
-        let [low, high] = &self.columns[channel];
+        // With one sample per column both rows are the same, unless a new picture came in between.
+        // These rows are each sent in one piece up to 256 columns, so they are never mixed.
+        let [low, high] = match (&self.columns[channel], setup.time_ms) {
+            ([_, one], 1) if channel == 1 => [one, one],
+            ([one, _], 1) => [one, one],
+            ([low, high], _) => [low, high],
+        };
         let Input { range, offset } = setup.inputs[channel];
         // The Scope scales by 5 V / range and then adds the offset.
         let volts = move |v: i16| (v as f32 / 1000.0 - offset) * (range / RANGES[0]);
-        low.iter().zip(high).take(setup.width).map(move |(&l, &h)| (volts(l), volts(h)))
+        low.iter()
+            .zip(high)
+            .take(setup.width)
+            .map(move |(&l, &h)| (volts(l.min(h)), volts(l.max(h))))
     }
 }
 
@@ -111,6 +131,11 @@ impl Default for Setup {
 }
 
 impl Setup {
+    /// With a smaller width if the Scope uses fewer columns.
+    pub fn fitted(self, trace: &Trace) -> Self {
+        Self { width: self.width.min(trace.used_width()), ..self }
+    }
+
     pub fn seconds_per_column(&self) -> f64 {
         self.time_ms as f64 / SAMPLE_RATE
     }
@@ -134,8 +159,9 @@ pub struct Measured {
     pub clipped: bool,
 }
 
-/// Volts of noise in a quiet signal. Smaller differences do not count.
-const NOISE: f64 = 0.05;
+/// Volts of noise on an input without a cable, measured on a Scope: 0.06 in one picture, 0.13 in
+/// many. Smaller differences do not count.
+const NOISE: f64 = 0.1;
 
 impl Measured {
     pub fn new(trace: &Trace, channel: usize, setup: &Setup) -> Self {

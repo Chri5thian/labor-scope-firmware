@@ -27,7 +27,7 @@ use gpui::{
 use crate::{
     cli::{Connection, volts},
     record::{Recorded, clipped, save},
-    trace::{CHANNELS, Measured, RANGES, Setup, Trace, WIDTHS},
+    trace::{CHANNELS, COLUMNS, Measured, RANGES, Setup, Trace, WIDTHS},
 };
 use feed::{Feed, State};
 
@@ -74,6 +74,8 @@ struct Drag {
 pub struct Panel {
     feed: Feed,
     setup: Setup,
+    /// The width that the Scope's picture showed last.
+    used_width: usize,
     /// Where pictures and recordings go.
     folder: PathBuf,
     shown: [bool; CHANNELS],
@@ -107,6 +109,7 @@ impl Panel {
                         if let Some(trouble) = panel.feed.trouble() {
                             panel.note = trouble.into();
                         }
+                        panel.follow_width();
                         cx.notify();
                     }
                 });
@@ -119,6 +122,7 @@ impl Panel {
         Self {
             feed,
             setup,
+            used_width: COLUMNS,
             folder,
             shown: [true; CHANNELS],
             overlay: false,
@@ -129,6 +133,17 @@ impl Panel {
             saving: (Some(busy), saved),
             note: "".into(),
             focus: cx.focus_handle(),
+        }
+    }
+
+    /// Sets Width when the picture shows that it was changed on the Scope.
+    fn follow_width(&mut self) {
+        let state = self.feed.state();
+        let Some(trace) = state.trace.filter(|_| state.recording.is_none()) else { return };
+        let used = trace.used_width();
+        if used != self.used_width {
+            self.used_width = used;
+            self.setup.width = used;
         }
     }
 
@@ -590,7 +605,7 @@ impl Panel {
             .child(section().child(
                 div().flex_1().min_w_0().text_size(px(13.)).text_color(rgb(FAINT)).child(
                     "The Scope does not send its settings. Turn these knobs to the same Range, \
-                     Offset, Time and Width.",
+                     Offset and Time.",
                 ),
             ))
     }
