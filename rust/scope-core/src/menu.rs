@@ -1,0 +1,182 @@
+//! Parts that several screens share: the side menu that slides in from the right, and the
+//! popup that shows a value while it is being changed. Times are in milliseconds.
+
+use crate::{
+    assets::SMALL,
+    canvas::{Align, Canvas, HEIGHT, Rect, WIDTH},
+};
+
+/// A position that moves to its target in 300 ms, slower towards the end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Slide {
+    pub now: i16,
+    target: i16,
+    from: i16,
+    started: u32,
+    moving: bool,
+}
+
+impl Slide {
+    const DURATION: u32 = 300;
+
+    /// `time` is that of the last drawn frame.
+    pub fn go(&mut self, target: i16, time: u32) {
+        *self = Self { now: self.now, target, from: self.now, started: time, moving: true };
+    }
+
+    /// Call once at the start of every frame.
+    pub fn update(&mut self, time: u32) {
+        const ONE: u32 = 0x10000;
+        if !self.moving {
+            return;
+        }
+        let elapsed = time.wrapping_sub(self.started);
+        if elapsed >= Self::DURATION {
+            self.now = self.target;
+            self.moving = elapsed == Self::DURATION;
+            return;
+        }
+        let left = (elapsed * ONE / Self::DURATION).wrapping_sub(ONE);
+        let part = ONE - (left.wrapping_mul(left) >> 16);
+        let way = self.target as i32 - self.from as i32;
+        self.now = self.from.wrapping_add((part.wrapping_mul(way as u32) >> 16) as i16);
+    }
+}
+
+/// The settings of a screen, one per 64 pixels, sliding in from the right.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SideMenu {
+    pub selected: u8,
+    count: u8,
+    open: bool,
+    width: Slide,
+    scroll: Slide,
+}
+
+impl SideMenu {
+    const WIDTH: i16 = 54;
+    const ITEM: i16 = HEIGHT as i16;
+
+    pub fn new(count: u8) -> Self {
+        Self { count, ..Self::default() }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn set_open(&mut self, open: bool, time: u32) {
+        self.open = open;
+        self.width.go(if open { Self::WIDTH } else { 0 }, time);
+    }
+
+    /// Turn of the knob while the menu is open.
+    pub fn turn(&mut self, steps: i32, time: u32) {
+        let selected = (self.selected as i32 + steps).clamp(0, self.count as i32 - 1) as u8;
+        if selected != self.selected {
+            self.selected = selected;
+            self.scroll.go(selected as i16 * Self::ITEM, time);
+        }
+    }
+
+    pub fn update(&mut self, time: u32) {
+        self.width.update(time);
+        self.scroll.update(time);
+    }
+
+    /// `item` draws one setting, given its centre, its top and its index.
+    pub fn draw(&self, c: &mut Canvas, mut item: impl FnMut(&mut Canvas, i16, i16, u8)) {
+        let width = self.width.now;
+        if width <= 0 {
+            return;
+        }
+        let (left, bottom) = (WIDTH as i16 - width, HEIGHT as i16);
+        c.fill_rect(Rect::new(left - 1, 0, width + 1, bottom), false);
+        c.dashed(left, 0, left, bottom, 1, 2);
+        c.dashed(left + 1, 1, left + 1, bottom, 1, 2);
+        for i in 0..self.count {
+            let top = i as i16 * Self::ITEM - self.scroll.now;
+            if (-Self::ITEM..Self::ITEM).contains(&top) {
+                item(c, left + Self::WIDTH / 2, top, i);
+            }
+        }
+    }
+}
+
+/// Shows the value of the selected setting for a second after it was changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Popup {
+    position: Slide,
+}
+
+/// Where a setting's popup appears, and whether it stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PopupStyle {
+    pub at_top: bool,
+    pub pinned: bool,
+}
+
+impl Popup {
+    pub fn update(&mut self, time: u32) {
+        self.position.update(time);
+    }
+
+    /// `changed` is when the knob was last turned with the menu closed.
+    /// Line breaks in `text` are shown as spaces.
+    pub fn draw(
+        &mut self,
+        c: &mut Canvas,
+        menu_open: bool,
+        style: PopupStyle,
+        changed: u32,
+        time: u32,
+        text: &[u8],
+    ) {
+        let p = &mut self.position;
+        let age = time.wrapping_sub(changed);
+        if p.target == p.now && (menu_open || !(age <= 1000 || style.pinned)) {
+            p.go(0, time);
+        } else if !menu_open && p.now == 0 && (age < 1000 || style.pinned) {
+            p.go(if style.at_top { 20 } else { -20 }, time);
+        }
+        if p.now == 0 {
+            return;
+        }
+        let top = p.now + if style.at_top { -20 } else { 68 };
+        let mut line = [b' '; 32];
+        let text = &text[..text.len().min(line.len())];
+        line[..text.len()].copy_from_slice(text);
+        line.iter_mut().filter(|c| **c == b'\n').for_each(|c| *c = b' ');
+        let width = (text.len() as i16 + 2) * 6 - 1;
+        let screen = WIDTH as i16;
+        c.fill_rect(Rect::new((screen - width + 2) / 2, top + 1, width - 2, 14), false);
+        c.round_rect(Rect::new((screen - width) / 2, top, width, 16), 2, true);
+        c.text(screen / 2, top + 4, &line[..text.len()], &SMALL, true, Align::Center);
+    }
+}
+
+/// What the knob did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Clockwise is positive.
+    Turn(i32),
+    Click,
+    LongPress,
+}
+
+/// The original's screens, with its numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Welcome = 1,
+    Scope = 2,
+    Lissajous = 3,
+    Spectrum = 4,
+    Voltmeter = 5,
+    Tuner = 6,
+    State = 7,
+    Settings = 8,
+    Menu = 9,
+    Calibration = 10,
+    ScreenSaver = 11,
+    Factory = 12,
+}

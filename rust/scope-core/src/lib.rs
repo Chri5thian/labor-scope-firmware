@@ -8,8 +8,10 @@ pub mod assets;
 pub mod canvas;
 pub mod input;
 pub mod lissajous;
+pub mod menu;
 pub mod scope;
 pub mod screens;
+pub mod text;
 pub mod tuner;
 pub mod voltmeter;
 

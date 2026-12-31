@@ -14,8 +14,36 @@ public class EmuVec extends GhidraScript {
   void w32(long x,int v){wr(x,ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array());} void wfl(long x,float v){w32(x,Float.floatToRawIntBits(v));}
   int i16(long x){return rb(x,2).getShort();} int u8(long x){return rd(x,1)[0]&0xff;} int i32(long x){return rb(x,4).getInt();}
   boolean flag(String n){return r(n)!=0;}
+  // --- shared base for scripts that extend this class: call boot(seed), then call(address, args...)
+  interface Hook { void run() throws Exception; }
+  Map<Long,Hook> hooks=new HashMap<>(); long ms=0; // ms: what the firmware reads as milliseconds
+  void hook(long at,Hook h) throws Exception { hooks.put(at,h); special.put(at,new byte[4]); e.setBreakpoint(a(at)); }
+  int word(int k){ return k<4?(int)r("r"+k):i32(r("sp")+4*(k-4)); }
+  String str(long p){ StringBuilder t=new StringBuilder(); for(int c;(c=u8(p))!=0;p++) t.append((char)c); return t.toString(); }
+  // printf with the firmware's argument layout; decimals rounded exactly, ties to even
+  String format(String f,int k){ StringBuilder t=new StringBuilder(); java.util.regex.Matcher m=java.util.regex.Pattern.compile("%([+0-]*)(\\d*)(?:\\.(\\d+))?([dsfcu%])").matcher(f); int at=0;
+    while(m.find()){ t.append(f,at,m.start()); at=m.end(); String v; char c=m.group(4).charAt(0);
+      if(c=='%'){ t.append('%'); continue; } if(c=='s') v=str(word(k++)&0xffffffffL); else if(c=='d') v=Integer.toString(word(k++)); else if(c=='u') v=Long.toString(word(k++)&0xffffffffL); else if(c=='c') v=""+(char)word(k++);
+      else { k+=k&1; double x=Double.longBitsToDouble((word(k)&0xffffffffL)|((long)word(k+1)<<32)); k+=2; int p=m.group(3)==null?6:Integer.parseInt(m.group(3));
+        v=Double.isNaN(x)?"nan":Double.isInfinite(x)?(x<0?"-inf":"inf"):new java.math.BigDecimal(x).abs().setScale(p,java.math.RoundingMode.HALF_EVEN).toPlainString(); if(Double.doubleToRawLongBits(x)<0&&!v.startsWith("-")&&!v.equals("nan")) v="-"+v; }
+      if(m.group(1).contains("+")&&!v.startsWith("-")) v="+"+v; int w=m.group(2).isEmpty()?0:Integer.parseInt(m.group(2)); boolean z=m.group(1).contains("0")&&"dfu".indexOf(c)>=0;
+      while(v.length()<w) v=m.group(1).contains("-")?v+" ":z?(("+-".indexOf(v.charAt(0))>=0)?v.charAt(0)+"0"+v.substring(1):"0"+v):" "+v; t.append(v); }
+    if(f.indexOf('%',at)>=0) throw new RuntimeException("format "+f); return t.append(f.substring(at)).toString(); }
+  void snprintf(){ String v=format(str(r("r2")),3); int n=(int)r("r1"); long p=r("r0"); byte[] b=new byte[Math.min(v.length(),n-1)+1]; for(int i=0;i<b.length-1;i++) b[i]=(byte)v.charAt(i); wr(p,b); w("r0",v.length()); }
+  void boot(String seed) throws Exception { e=new EmulatorHelper(currentProgram); R=new Random(seed.hashCode()); data=new byte[10192]; currentProgram.getMemory().getBytes(a(0x100490b0L),data);
+    scan(0x10000244L,0x1001ae00L); scan(0x20000110L,0x200018b0L);
+    byte[] code=new byte[0x1ac00]; currentProgram.getMemory().getBytes(a(0x10000200L),code); // returns that Ghidra did not disassemble
+    for(int i=0;i<code.length-1;i+=2) if(code[i]==0x70&&code[i+1]==0x47&&getInstructionContaining(a(0x10000200L+i))==null){ special.put(0x10000200L+i,new byte[]{0x70,0x47,0,0}); e.setBreakpoint(a(0x10000200L+i)); }
+    hook(0x1000c194L,()->w("r0",ms)); hook(0x1000bb8cL,()->snprintf()); hook(0x100189c4L,()->snprintf());
+    hook(0x1001a840L,()->w("r0",str(r("r0")).length())); hook(0x1001a754L,()->wr(r("r0"),rd(r("r1"),(int)r("r2"))));
+    hook(0x10019df4L,()->{ byte[] b=new byte[(int)r("r2")]; Arrays.fill(b,(byte)r("r1")); wr(r("r0"),b); });
+    hook(0x10019e9cL,()->{ long p=r("r0"); int c=(int)r("r1")&255; while(u8(p)!=c&&u8(p)!=0)p++; w("r0",u8(p)==c?p:0); });
+    hook(0x10019fb8L,()->{ long p=r("r0"),q=r("r1"); int n=(int)r("r2"); byte[] b=new byte[n]; for(int i=0;i<n&&u8(q+i)!=0;i++) b[i]=(byte)u8(q+i); wr(p,b); });
+    hook(0x2000146cL,()->{ long v=Double.doubleToRawLongBits(Float.intBitsToFloat((int)r("r0"))); w("r0",v); w("r1",v>>>32); }); // float to double
+    reset(); w32(0x2000b6f0L,0x2000206c); }
   // returns the next address
   long sp(byte[] b,long pc){ int h=(b[0]&255)|(b[1]&255)<<8;
+    if(hooks.containsKey(pc)){ long back=r("lr")&~1L; try{hooks.get(pc).run();}catch(Exception x){throw new RuntimeException(x);} return back; }
     if(bl.containsKey(pc)){ w("lr",(pc+4)|1); return bl.get(pc); }
     if(h==0xe8df){ long i=r("r"+(b[2]&15)); return pc+4+2*((b[2]&16)!=0?(i16(pc+4+2*i)&0xffff):u8(pc+4+i)); }
     if(pc==0x1001a840L){ long p=r("r0"); int n=0; while(u8(p+n)!=0)n++; w("r0",n); return r("lr")&~1L; } // strlen
@@ -26,6 +54,7 @@ public class EmuVec extends GhidraScript {
     if((h&0xff00)==0xbd00) return pop((h&0xff)|0x8000);
     if(h==0xe8bd) return pop((b[2]&255)|(b[3]&255)<<8);
     if(h==0xf85d) return pop(0x8000);
+    if((h&0xff7f)==0xf85f){ int g=(b[2]&255)|(b[3]&255)<<8; if(g>>12==15) return i32(((pc+4)&~3L)+((h&0x80)!=0?1:-1)*(g&0xfff))&0xfffffffeL; }
     if((h&0xfff0)==0xf850){ int g=(b[2]&255)|(b[3]&255)<<8; if((g&0xffc0)==0xf000) return i32(r("r"+(h&15))+(r("r"+(g&15))<<(g>>4&3)))&0xfffffffeL; }
     fp(b); return pc+4; }
   long pop(int list){ long s=r("sp"),next=0; for(int i=0;i<16;i++) if((list>>i&1)!=0){ long v=i32(s)&0xffffffffL; s+=4; if(i==15) next=v&~1L; else w(i==14?"lr":"r"+i,v); } w("sp",s); return next; }
@@ -43,7 +72,7 @@ public class EmuVec extends GhidraScript {
   void scan(long fn){ scan((getFunctionAt(a(fn))!=null?getFunctionAt(a(fn)).getBody():new AddressSet(a(fn),a(fn+0x23)))); }
   void scan(long lo,long hi){ scan(new AddressSet(a(lo),a(hi))); }
   void scan(AddressSetView where){ InstructionIterator it=currentProgram.getListing().getInstructions(where,true);
-    while(it.hasNext()){Instruction n=it.next(); if(n.getAddress().getOffset()==0) continue; String m=n.getMnemonicString(); if(m.equals("bl")) bl.put(n.getAddress().getOffset(),n.getFlows()[0].getOffset()&~1L); if(m.equals("bl")||m.startsWith("tb")||m.startsWith("vcvt")||m.startsWith("vfm")||m.startsWith("cdp2")||m.startsWith("ssat")||m.startsWith("usat")||m.equals("bx")||m.equals("blx")||((m.startsWith("pop")||m.startsWith("ldr")||m.startsWith("ldm"))&&n.toString().contains("pc")&&n.toString().matches(".*(\\{.*pc\\}| pc,\\[(?!0x|pc).*)"))){ try{special.put(n.getAddress().getOffset(),n.getBytes()); e.setBreakpoint(n.getAddress());}catch(Exception x){throw new RuntimeException(x);} } } }
+    while(it.hasNext()){Instruction n=it.next(); if(n.getAddress().getOffset()==0) continue; String m=n.getMnemonicString(); if(m.equals("bl")) bl.put(n.getAddress().getOffset(),n.getFlows()[0].getOffset()&~1L); if(m.equals("bl")||m.startsWith("tb")||m.startsWith("vcvt")||m.startsWith("vfm")||m.startsWith("cdp2")||m.startsWith("ssat")||m.startsWith("usat")||m.equals("bx")||m.equals("blx")||((m.startsWith("pop")||m.startsWith("ldr")||m.startsWith("ldm"))&&n.toString().contains("pc")&&n.toString().matches(".*(\\{.*pc\\}| pc,\\[.*)"))){ try{special.put(n.getAddress().getOffset(),n.getBytes()); e.setBreakpoint(n.getAddress());}catch(Exception x){throw new RuntimeException(x);} } } }
   void call(long fn,long... args) throws Exception { calls++; for(int i=0;i<args.length;i++) if(i<4) w("r"+i,args[i]); else w32(0x20080000L+4*(i-4),(int)args[i]); w("sp",0x20080000L); w("lr",RET|1);
     boolean ok=e.run(a(fn),getInstructionAt(a(fn)),monitor);
     while(true){ long pc=e.getExecutionAddress().getOffset(); byte[] b=special.get(pc); if(b==null) throw new Exception("stopped at "+Long.toHexString(pc)+" "+e.getLastError());
@@ -124,8 +153,8 @@ public class EmuVec extends GhidraScript {
       case 16: case 17:{ int len=rnd(1,128),d=rnd(1,8); p(o,x,y,len,1,d-1); call(op==16?0x10006e9cL:0x10006ec8L,x,y,len,1,d); break; } }
       o.write(rd(FB,1024)); }
     o.close(); }
-  void hook(long x) throws Exception { byte[] z=new byte[4]; currentProgram.getMemory().getBytes(a(x),z); special.put(x,z); e.setBreakpoint(a(x)); }
-  void screens() throws Exception { DataOutputStream o=open("screens"); scan(0x100016f4L,0x10001752L); scan(0x10005868L,0x10005a3eL); hook(0x1000c194L); hook(0x1000bb8cL); reset(); w32(0x2000b6f0L,0x2000206c);
+  void hookOld(long x) throws Exception { byte[] z=new byte[4]; currentProgram.getMemory().getBytes(a(x),z); special.put(x,z); e.setBreakpoint(a(x)); }
+  void screens() throws Exception { DataOutputStream o=open("screens"); scan(0x100016f4L,0x10001752L); scan(0x10005868L,0x10005a3eL); hookOld(0x1000c194L); hookOld(0x1000bb8cL); reset(); w32(0x2000b6f0L,0x2000206c);
     call(0x100016f4L); o.write(rd(FB,1024));
     for(int k=0;k<10;k++){ wr(FB,new byte[1024]); w8(0x2002a4edL,k<2?0:1); w8(0x2002a4e7L,k==1?1:0); w8(0x2002a4ecL,k<2?0:k-2); call(0x10005868L); o.write(rd(FB,1024)); }
     o.close(); }
