@@ -61,11 +61,16 @@ fn scope_settings(t: &mut Tape, s: &mut Scope) {
     }
 }
 
-fn scope(name: &str) {
+/// `starts`: each scenario begins with the Scope Width at power-on.
+fn scope(name: &str, starts: bool) {
     let mut t = Tape::open(name);
     let (mut samples, mut screens, mut fired) = (0, 0, 0);
     for scenario in 0..t.u32() {
         let mut s = Scope::new();
+        if starts {
+            s.width = t.u16();
+            s.start();
+        }
         scope_settings(&mut t, &mut s);
         for n in 0.. {
             let at = format!(
@@ -121,23 +126,30 @@ fn scope(name: &str) {
 }
 
 #[test]
+fn scope_width_changed_after_the_start() {
+    for name in ["scope_start0", "scope_start1", "scope_start2"] {
+        scope(name, true);
+    }
+}
+
+#[test]
 fn scope_0() {
-    scope("scope0");
+    scope("scope0", false);
 }
 
 #[test]
 fn scope_1() {
-    scope("scope1");
+    scope("scope1", false);
 }
 
 #[test]
 fn scope_2() {
-    scope("scope2");
+    scope("scope2", false);
 }
 
 #[test]
 fn scope_3() {
-    scope("scope3");
+    scope("scope3", false);
 }
 
 #[test]

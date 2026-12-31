@@ -91,15 +91,15 @@ public class EmuVec extends GhidraScript {
   static final long BUF=0x20070000L;
   void put(int[] v){ byte[] b=new byte[6]; for(int i=0;i<3;i++){b[2*i]=(byte)v[i];b[2*i+1]=(byte)(v[i]>>8);} wr(BUF,b); }
 
-  static final long P=0x20001c2cL,C=0x20001c74L; boolean roll; int width,mode;
+  static final long P=0x20001c2cL,C=0x20001c74L; boolean roll,starts; int width,mode;
   void config(DataOutputStream o) throws Exception { boolean pre=R.nextInt(3)>0; roll=R.nextInt(5)==0; int time=pre?rnd(0,2):rnd(0,5),rf=500; if(roll){time=pre?rnd(1,2):rnd(1,4);rf=1;}
-    width=new int[]{128,128,128,256,512}[R.nextInt(5)]; if(force>0){pre=true;roll=true;time=1;rf=1;width=force==1?512:128;} int src=R.nextInt(3),edge=R.nextInt(3); mode=R.nextInt(3); int lvl=sig[src][3]+rnd(-1,1)*rnd(0,1500),hy=rnd(0,3)==0?rnd(0,400):50,pt=rnd(0,2)==0?rnd(0,width):width/2;
+    width=new int[]{128,128,128,256,512}[R.nextInt(5)]; if(force>0){pre=true;roll=true;time=1;rf=1;width=force==1?512:128;} int src=R.nextInt(3),edge=R.nextInt(3); mode=R.nextInt(3); int lvl=sig[src][3]+rnd(-1,1)*rnd(0,1500),hy=rnd(0,3)==0?rnd(0,400):50,pt=!starts&&rnd(0,2)==0?rnd(0,width):width/2;
     if(quant>0){ lvl=Math.round((float)sig[src][3]/quant)*quant+rnd(-2,2)*quant; hy=rnd(0,2)*quant; } if(force>0) mode=0;
     w32(P+4,time); w16(P+0x24,width); w16(P+0x28,rf); w8(P+0x2a,pre?1:0); w8(P+0x2c,src); w8(P+0x2d,mode); w8(P+0x2e,edge); w16(P+0x30,lvl); w16(P+0x32,hy); w16(P+0x34,pt);
     o.write(pre?1:0); o16(o,time); o16(o,width); o16(o,rf); o.write(src); o.write(mode); o.write(edge); o16(o,lvl); o16(o,hy); o16(o,pt);
     for(int c=0;c<3;c++){int off=rnd(-200,200)*100,g=rnd(0,7); w16(C+c*0x44+0x10,off); w16(C+c*0x44+0x12,g); o16(o,off); o.write(g);} }
-  void scope(String name,int scen,int n) throws Exception { DataOutputStream o=open(name); o32(o,scen);
-    for(int s=0;s<scen;s++){ reset(); quant=s%2==0?250:0; force=s%5==3?1:0; newSig(s%5==4?32767:12000); call(0x10005ad4L,P); config(o); int wait=0,next=force==1?700:rnd(150,900);
+  void scope(String name,int scen,int n) throws Exception { DataOutputStream o=open(name); o32(o,scen); starts=name.startsWith("scope_start");
+    for(int s=0;s<scen;s++){ reset(); if(starts){ int w0=128<<s%3; w16(P+0x24,w0); o16(o,w0); } quant=s%2==0?250:0; force=s%5==3?1:0; newSig(s%5==4?32767:12000); call(0x10005ad4L,P); config(o); int wait=0,next=force==1?700:rnd(150,900);
       for(int t=0;t<n;t++){ int[] v=frame(t); put(v); call(0x10005af4L,P,BUF); o.write(0); for(int x:v)o16(o,x); int rdy=u8(P+0x45); o.write(rdy); o.write(u8(P+0x38));
         if(rdy!=0&&wait++>=(roll?rnd(10,60):s%4)){ wait=0; int k0=R.nextInt(3); for(int c=k0;c<=k0;c++){ long q=BUF+0x100; call(0x100060bcL,P,c,q,q+0x800); o.write(1); o.write(c); o.write(rd(q,2*width)); o.write(rd(q+0x800,2*width)); o.write(rd(C+c*0x44+0x38,10)); }
           call(0x10006210L,P); o.write(2); if(mode==2){ call(0x1000622cL,P); o.write(3);} }

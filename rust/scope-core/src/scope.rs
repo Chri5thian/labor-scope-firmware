@@ -3,6 +3,7 @@
 use crate::{CHANNELS, Frame, GAINS, fma, saturate, sqrt};
 
 pub const MAX_WIDTH: usize = 512;
+/// Room for old columns. How many of them are in use depends on the width, see [`Scope::start`].
 const RING: usize = 2 * MAX_WIDTH;
 const EMPTY: Extremes = Extremes { min: 20_000, max: -20_000 };
 
@@ -175,6 +176,8 @@ pub struct Scope {
     fraction: f32,
     tick: u32,
     pos: u32,
+    /// Old columns that are kept.
+    kept: u32,
     column: i16,
     last_mid: i16,
 }
@@ -202,9 +205,20 @@ impl Scope {
             fraction: 0.0,
             tick: 0,
             pos: 0,
+            kept: RING as u32,
             column: 0,
             last_mid: 0,
         }
+    }
+
+    /// Call once at power-on, after the saved settings are applied. As in the original, a wider
+    /// screen that is chosen later does not keep more old columns: its left part then shows newer
+    /// columns, until the next power-on.
+    pub fn start(&mut self) {
+        self.running = true;
+        self.kept = 2 * self.width as u32;
+        self.pretrigger = self.width / 2;
+        self.captured_pretrigger = self.pretrigger as i16;
     }
 
     pub fn run(&mut self) {
@@ -279,7 +293,7 @@ impl Scope {
                 self.show();
             }
         }
-        self.pos = (self.pos + 1) % RING as u32;
+        self.pos = (self.pos + 1) % self.kept;
     }
 
     fn triggered_column(&mut self, pos: usize) {
@@ -300,9 +314,10 @@ impl Scope {
         if before >= 0 {
             let mut from = (self.fired_at as i16 - 1 - self.column) as i32;
             if from < 0 {
-                from += RING as i32;
+                from += self.kept as i32;
             }
-            self.copy_column(from as usize, before as usize);
+            // Still below 0 with the trigger far to the right: the original then reads other data.
+            self.copy_column(from.rem_euclid(RING as i32) as usize, before as usize);
         }
         if fits {
             self.copy_column(pos, after as usize);

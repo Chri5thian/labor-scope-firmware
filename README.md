@@ -18,7 +18,7 @@ original firmware: nothing on the Scope changes. On a real Scope it has been tes
 1.5 kHz sine on channel 1 so far, at Range 5 V, Time 1 ms and Scope Width x1: the volts and the
 frequency are the same as on the Scope. It reads 60 to 120 pictures per second there. At Time 500 ms
 a recording of a 3.3 Hz sine was one unbroken wave for 40 seconds. The ranges from 5 V to 1 V, an
-offset and channel 2 also gave the right volts. Channel 3 has no input of its own: it is the audio
+offset, channel 2, Time 1 to 20 ms and Width x1 to x4 were also right. Channel 3 has no input of its own: it is the audio
 output of the Labor, so its height follows the volume there.
 
     cd rust/labor-scope
@@ -33,6 +33,9 @@ output of the Labor, so its height follows the volume there.
 - The Scope does not send its settings. Give the same Range, Offset and Time as on the Scope, or
   the volts and times are wrong. If it is stopped: as they were when it stopped. The Width shows in
   the picture, unless the Scope used a larger one since it was switched on.
+- Switch the Scope off and on after changing Scope Width from x1 to x4. Its firmware only reserves
+  memory for the old Width at power-on, so until then the left quarter shows a later part of the
+  signal.
 - The Scope does not hold its picture while it is read, and at fast Time settings it makes new ones
   faster than it sends them. The channels are then from different moments. At Time 1 ms and up to
   Width x2 each channel is still one picture, otherwise it can show parts of two. The program says
