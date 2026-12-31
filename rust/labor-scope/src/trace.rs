@@ -84,13 +84,18 @@ impl Trace {
 
     /// Lowest and highest volts per column at the input of `channel`.
     pub fn volts(&self, channel: usize, setup: &Setup) -> impl Iterator<Item = (f32, f32)> {
+        let [low, high] = &self.columns[channel];
+        let (mut low, mut high) = (low, high);
         // With one sample per column both rows are the same, unless a new picture came in between.
-        // These rows are each sent in one piece up to 256 columns, so they are never mixed.
-        let [low, high] = match (&self.columns[channel], setup.time_ms) {
-            ([_, one], 1) if channel == 1 => [one, one],
-            ([one, _], 1) => [one, one],
-            ([low, high], _) => [low, high],
+        // Then the lowest value is often above the highest one. If not, the Scope has another Time.
+        let count = |wrong: fn(&i16, &i16) -> bool| {
+            low.iter().zip(high).take(setup.width).filter(|(l, h)| wrong(l, h)).count()
         };
+        if setup.time_ms == 1 && count(i16::gt) * 8 > count(i16::ne) {
+            // These rows are each sent in one piece up to 256 columns, so they are never mixed.
+            let one = if channel == 1 { high } else { low };
+            (low, high) = (one, one);
+        }
         let Input { range, offset } = setup.inputs[channel];
         // The Scope scales by 5 V / range and then adds the offset.
         let volts = move |v: i16| (v as f32 / 1000.0 - offset) * (range / RANGES[0]);
@@ -205,7 +210,8 @@ impl Measured {
 }
 
 /// Counts rising crossings of the middle. A crossing only counts after the signal was in its
-/// lowest quarter, so noise does not add any.
+/// lowest quarter, so noise does not add any. A picture that is drawn column by column has a jump
+/// where the new part ends, so a period that differs from most others does not count.
 fn periods_per_column(values: &[f64]) -> Option<f64> {
     let (low, high) = values.iter().fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
     if high - low < NOISE {
@@ -222,6 +228,10 @@ fn periods_per_column(values: &[f64]) -> Option<f64> {
             armed = false;
         }
     }
-    let (first, last) = (crossings.first()?, crossings.last()?);
-    (crossings.len() > 2).then(|| (crossings.len() - 1) as f64 / (last - first))
+    let mut periods: Vec<_> = crossings.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    periods.sort_by(f64::total_cmp);
+    let (count, usual) = (periods.len(), *periods.get(periods.len() / 2)?);
+    periods.retain(|period| (period - usual).abs() < usual / 10.0);
+    let enough = periods.len() > 1 && periods.len() * 2 > count;
+    enough.then(|| periods.len() as f64 / periods.iter().sum::<f64>())
 }

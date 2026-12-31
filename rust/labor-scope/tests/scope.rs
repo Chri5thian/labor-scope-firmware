@@ -233,8 +233,30 @@ fn no_frequency_without_periods() {
     let frequency = |t: &Trace| Measured::new(t, 0, &setup).frequency;
     assert_eq!(frequency(&parse(&[0; BYTES])), None);
     assert_eq!(frequency(&sine(100.0, 5.0, 0.0, 1)), None, "one period");
+    let pulses = [20, 34, 48, 58, 78, 104];
+    let irregular = parse(&picture(|_, _, i| if pulses.contains(&i) { 5000 } else { 0 }));
+    assert_eq!(frequency(&irregular), None, "only two of five are the same");
     let noise = parse(&picture(|_, _, i| (i * 7919 % 41) as i16));
     assert_eq!(frequency(&noise), None, "noise of 40 mV");
+}
+
+/// While the Scope draws column by column, the old picture is still there at the right.
+#[test]
+fn a_jump_is_no_period() {
+    let setup = Setup { time_ms: 500, width: 128, ..Setup::default() };
+    let step = 500.0 / SAMPLE_RATE;
+    let mut known = 0;
+    for drawn in 0..128 {
+        let trace = parse(&picture(|_, _, i| {
+            let column = if i < drawn { i + 129 } else { i } as f64;
+            (5000.0 * (column * step * 3.28 * std::f64::consts::TAU).sin()) as i16
+        }));
+        let hertz = Measured::new(&trace, 0, &setup).frequency;
+        // Without enough whole periods next to each other it is not known.
+        assert!(hertz.is_none_or(|hertz| (hertz - 3.28).abs() < 0.1), "{drawn}: {hertz:?}");
+        known += hertz.is_some() as usize;
+    }
+    assert!(known > 64, "{known} of 128");
 }
 
 /// Lowest and highest of all samples in each column, as the Scope makes them.
@@ -476,6 +498,18 @@ fn one_sample_per_column_is_never_mixed() {
     }
     let slower = Setup { time_ms: 2, ..Setup::default() };
     assert!((0..CHANNELS).all(|ch| trace.volts(ch, &slower).all(|(low, high)| low <= high)));
+}
+
+/// The program starts at Time 1 ms, also if the Scope has another Time.
+#[test]
+fn a_slower_picture_stays_a_band() {
+    // One column is just being drawn.
+    let value = |_, high, i| if i == 60 { [900, 800][high] } else { [-5000, 5000][high] };
+    let setup = Setup { width: 128, ..Setup::default() };
+    for channel in 0..CHANNELS {
+        let m = Measured::new(&parse(&picture(value)), channel, &setup);
+        assert_eq!((m.min, m.max, m.mean, m.frequency), (-5.0, 5.0, None, None));
+    }
 }
 
 #[test]
