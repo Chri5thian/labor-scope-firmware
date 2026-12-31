@@ -3,7 +3,7 @@
 
 use scope_core::{
     canvas::{Canvas, HEIGHT, WIDTH},
-    menu::{Event, Screen},
+    menu::{Event, Screen, Ui},
     spectrum::{COLUMNS, Spectrum},
     spectrum_view::SpectrumView,
 };
@@ -129,6 +129,8 @@ fn view(name: &str) {
     for scenario in 0..t.u32() {
         let mut spectrum = Spectrum::new();
         let mut view = SpectrumView::new();
+        let mut ui = Ui::new();
+        SpectrumView::enter(&mut ui);
         let mut ac = [false; 3];
         let mut log = Vec::new();
         loop {
@@ -147,14 +149,15 @@ fn view(name: &str) {
                         _ => Event::Turn(steps),
                     };
                     log.push(format!("{event:?}"));
-                    let next = view.event(event, &mut spectrum, &mut ac, t.u32());
+                    let next = view.event(event, &mut ui, &mut spectrum, &mut ac, t.u32());
                     assert_eq!(next, (kind == 4).then_some(Screen::Menu));
                 }
                 3 => {
                     let time = t.u32();
                     let leds = (t.u16() == 0, t.u16() == 0);
                     let mut c = Canvas::new();
-                    view.draw(&mut c, &mut spectrum, &ac, time);
+                    ui.update(time);
+                    view.draw(&mut c, &mut ui, &mut spectrum, &ac, time);
                     let want: Vec<u8> = (0..1024).map(|_| t.u8()).collect();
                     let at = format!(
                         "{name}, scenario {scenario}, picture {pictures}, size {}, events {}",
@@ -174,7 +177,7 @@ fn view(name: &str) {
                     let want: [u8; 17] = std::array::from_fn(|_| t.u8());
                     assert_eq!(view.save(&spectrum, &ac), want, "{name}, scenario {scenario}");
                 }
-                6 => view.enter(),
+                6 => SpectrumView::enter(&mut ui),
                 _ => break,
             }
         }

@@ -3,7 +3,7 @@
 
 use scope_core::{
     canvas::{Canvas, HEIGHT, WIDTH},
-    menu::{Event, Screen},
+    menu::{Event, Screen, Ui},
     scope::{Scope, TimeBase},
     scope_view::ScopeView,
 };
@@ -45,13 +45,17 @@ fn replay(name: &str) {
     for scenario in 0..t.u32() {
         let mut scope = Scope::new();
         let mut view = ScopeView::new();
+        let mut ui = Ui::new();
         let mut ac = [false; 3];
-        scope.width = 128 << t.u8();
-        scope.pretrigger = scope.width / 2;
+        let width = |scope: &mut Scope, setting: u8| {
+            scope.width = 128 << setting;
+            scope.pretrigger = scope.width / 2;
+        };
+        width(&mut scope, t.u8());
         let preset = t.u8() != 0;
         let time = t.u8();
         scope.time = if preset { TimeBase::Preset(time) } else { TimeBase::Fine(time as u16) };
-        view.enter();
+        ScopeView::enter(&mut ui);
         let mut log = Vec::new();
         loop {
             match t.u8() {
@@ -69,15 +73,21 @@ fn replay(name: &str) {
                         _ => Event::Turn(steps),
                     };
                     log.push(format!("{event:?}"));
-                    let next = view.event(event, &mut scope, &mut ac, t.u32());
+                    let next = view.event(event, &mut ui, &mut scope, &mut ac, t.u32());
                     assert_eq!(next, (kind == 4).then_some(Screen::Menu));
                 }
-                3 => {
+                // A frame. In the second kind the screen opens.
+                op @ (3 | 5) => {
                     let time = t.u32();
+                    ui.update(time);
+                    if op == 5 {
+                        log.push("enter".into());
+                        ScopeView::enter(&mut ui);
+                    }
                     let leds = (t.u16(), t.u16());
                     let trigger = t.u8();
                     let mut c = Canvas::new();
-                    view.draw(&mut c, &scope, &ac, time);
+                    view.draw(&mut c, &mut ui, &scope, &ac, time);
                     let want: Vec<u8> = (0..1024).map(|_| t.u8()).collect();
                     let at = format!(
                         "{name}, scenario {scenario}, picture {pictures}, {:?} {:?}, events {}",
@@ -91,7 +101,18 @@ fn replay(name: &str) {
                     assert!(c.pixels[..] == want[..], "{at}\n{}", picture(&c.pixels, &want));
                     pictures += 1;
                 }
-                _ => break,
+                // Changes on the settings screen.
+                4 => {
+                    width(&mut scope, t.u8());
+                    log.push(format!("width {}", scope.width));
+                }
+                7 => {
+                    scope.time = if t.u8() != 0 { TimeBase::Fine(0) } else { TimeBase::Preset(0) };
+                    log.push(format!("{:?}", scope.time));
+                }
+                6 => ui.changed = t.u32(),
+                9 => break,
+                op => panic!("unknown step {op}"),
             }
         }
     }
@@ -99,52 +120,31 @@ fn replay(name: &str) {
     println!("{name}: {pictures} pictures");
 }
 
-#[test]
-fn view_0() {
-    replay("view0");
+/// One test per recording, named after it.
+macro_rules! recordings {
+    ($($name:ident)*) => {$(
+        #[test]
+        fn $name() {
+            replay(stringify!($name));
+        }
+    )*};
 }
 
-#[test]
-fn view_1() {
-    replay("view1");
-}
+recordings! { view0 view1 view2 view3 view4 view5 view6 view7 view8 view9 }
 
-#[test]
-fn view_2() {
-    replay("view2");
-}
+// The first two are chosen situations: other widths, opened again, turned on another screen, a
+// clock that runs over. Then the fine time setting, and random use with all of these.
+recordings! { ui_rare0 ui_rare1 ui_fine0 ui_random0 ui_random1 ui_random2 ui_random3 }
 
+/// There the original reads past its table, so there is nothing to compare with.
 #[test]
-fn view_3() {
-    replay("view3");
-}
-
-#[test]
-fn view_4() {
-    replay("view4");
-}
-
-#[test]
-fn view_5() {
-    replay("view5");
-}
-
-#[test]
-fn view_6() {
-    replay("view6");
-}
-
-#[test]
-fn view_7() {
-    replay("view7");
-}
-
-#[test]
-fn view_8() {
-    replay("view8");
-}
-
-#[test]
-fn view_9() {
-    replay("view9");
+fn fine_time_past_the_presets() {
+    let mut scope = Scope::new();
+    scope.time = TimeBase::Fine(1000);
+    for _ in 0..600 * 1001 {
+        scope.push([0; 3]);
+    }
+    assert_eq!(scope.captured_span(), 1000);
+    scope.time = TimeBase::Preset(0);
+    assert_eq!(scope.captured_span(), 1999);
 }

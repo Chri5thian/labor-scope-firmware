@@ -153,8 +153,8 @@ impl Channel {
 pub struct Scope {
     pub channels: [Channel; CHANNELS],
     pub time: TimeBase,
-    /// Time base in use when the shown screen was captured.
-    pub captured_time: TimeBase,
+    /// Number in [`Scope::time`] when the shown screen was captured, without its kind.
+    captured_time: u16,
     /// Columns per screen: 128, 256 or 512.
     pub width: u16,
     /// Time bases with a span of at least this many samples scroll instead of trigger.
@@ -185,7 +185,7 @@ impl Scope {
         Self {
             channels: [const { Channel::NEW }; CHANNELS],
             time: TimeBase::Preset(0),
-            captured_time: TimeBase::Preset(0),
+            captured_time: 0,
             width: MAX_WIDTH as u16,
             roll_from: 500,
             source: 0,
@@ -221,6 +221,18 @@ impl Scope {
     pub fn unhold(&mut self) {
         if self.trigger == Trigger::Held {
             self.trigger = Trigger::Idle;
+        }
+    }
+
+    /// Samples per column minus one of the shown screen. As in the original, its number counts as
+    /// the kind of time that is set now, so this is wrong when that was changed since. Past the
+    /// last preset the original reads other data: this takes the last preset.
+    pub fn captured_span(&self) -> u16 {
+        match self.time {
+            TimeBase::Preset(_) => {
+                TIME_STEPS[(self.captured_time as usize).min(TIME_STEPS.len() - 1)]
+            }
+            TimeBase::Fine(_) => self.captured_time,
         }
     }
 
@@ -325,7 +337,10 @@ impl Scope {
     }
 
     fn show(&mut self) {
-        self.captured_time = self.time;
+        self.captured_time = match self.time {
+            TimeBase::Preset(i) => i as u16,
+            TimeBase::Fine(n) => n,
+        };
         self.ready = true;
         for ch in &mut self.channels {
             ch.captured_range = ch.range;

@@ -5,7 +5,7 @@ use crate::{
     assets::{ARROW, SMALL, TITLE},
     canvas::{Align, Canvas, Rotation},
     fma, label,
-    menu::{Event, Popup, PopupStyle, Screen, SideMenu, step, step_wide},
+    menu::{Event, PopupStyle, Screen, Ui, step, step_wide},
     scope::{Edge, Extremes, MAX_WIDTH, Mode, Scope, Stats, TIME_STEPS, TimeBase, Trigger},
     text::Label,
 };
@@ -84,14 +84,14 @@ pub struct ScopeView {
     pub measure: u8,
     /// Columns the shown window is moved from the middle of the captured screen.
     pub scroll: i16,
-    menu: SideMenu,
-    popup: Popup,
-    changed: u32,
     /// Captured screens: per channel all minima, then all maxima, as in the original's memory.
     columns: [[i16; 2 * MAX_WIDTH]; CHANNELS],
     stats: [Stats; CHANNELS],
     /// First shown column. None until there is data.
     start: Option<i16>,
+    /// The last start without a finished screen at that moment. Only another one than this moves
+    /// a stopped screen, so a change just before a finished screen and back after it does not.
+    last_start: i16,
 }
 
 impl ScopeView {
@@ -102,19 +102,16 @@ impl ScopeView {
             grid: 3,
             measure: 0,
             scroll: 0,
-            menu: SideMenu::new(ITEMS.len() as u8),
-            popup: Popup::new(),
-            changed: 0,
             columns: [[0; 2 * MAX_WIDTH]; CHANNELS],
             stats: [Stats::ZERO; CHANNELS],
             start: None,
+            last_start: 0,
         }
     }
 
     /// When the screen opens.
-    pub fn enter(&mut self) {
-        self.menu = SideMenu::new(ITEMS.len() as u8);
-        self.popup = Popup::new();
+    pub fn enter(ui: &mut Ui) {
+        ui.enter(ITEMS.len() as u8);
     }
 
     /// Fetches a finished screen, if there is one. Call this all the time, on every screen.
@@ -131,7 +128,8 @@ impl ScopeView {
             }
             scope.release();
             self.start = Some(start);
-        } else if start != self.start.unwrap_or(0) {
+        } else if start != self.last_start {
+            self.last_start = start;
             self.start = Some(start);
         }
     }
@@ -139,28 +137,29 @@ impl ScopeView {
     pub fn event(
         &mut self,
         event: Event,
+        ui: &mut Ui,
         scope: &mut Scope,
         ac: &mut [bool; CHANNELS],
         time: u32,
     ) -> Option<Screen> {
         match event {
-            Event::Click => self.menu.set_open(!self.menu.is_open()),
+            Event::Click => ui.menu.set_open(!ui.menu.is_open()),
             Event::LongPress => return Some(Screen::Menu),
-            Event::Turn(steps) if self.menu.is_open() => self.menu.turn(steps),
+            Event::Turn(steps) if ui.menu.is_open() => ui.menu.turn(steps),
             Event::Turn(steps) => {
-                self.changed = time;
-                self.change(steps, scope, ac);
+                ui.changed = time;
+                self.change(steps, ITEMS[ui.menu.selected as usize].0, scope, ac);
             }
         }
         None
     }
 
-    fn change(&mut self, steps: i32, scope: &mut Scope, ac: &mut [bool; CHANNELS]) {
+    fn change(&mut self, steps: i32, item: Item, scope: &mut Scope, ac: &mut [bool; CHANNELS]) {
         let ch = self.channel as usize;
         let range = &mut scope.channels[ch].range;
         let last_channel = CHANNELS as u8 - 1;
         let wide = |value: u8, last: u8| step_wide(value as i16, steps, 0..=last as i16) as u8;
-        match ITEMS[self.menu.selected as usize].0 {
+        match item {
             Item::Run if steps > 0 => scope.run(),
             Item::Run => scope.stop(),
             Item::Channel => {
@@ -222,10 +221,14 @@ impl ScopeView {
     }
 
     /// Draws the whole screen. `c` must be empty.
-    pub fn draw(&mut self, c: &mut Canvas, scope: &Scope, ac: &[bool; CHANNELS], time: u32) {
-        self.menu.update(time);
-        self.popup.update(time);
-
+    pub fn draw(
+        &self,
+        c: &mut Canvas,
+        ui: &mut Ui,
+        scope: &Scope,
+        ac: &[bool; CHANNELS],
+        time: u32,
+    ) {
         let chosen = [self.channel];
         let (channels, lanes): (&[u8], &[Lane]) = match self.show {
             0 => (&chosen, &SINGLE),
@@ -241,21 +244,21 @@ impl ScopeView {
             }
         }
         draw_grid(c, self.grid, lanes.len() == 1);
+        let (selected, _, name) = ITEMS[ui.menu.selected as usize];
         if let Some(i) = channels.iter().position(|&ch| ch == scope.source) {
-            self.trigger_marks(c, scope, lanes[i]);
+            self.trigger_marks(c, selected, scope, lanes[i]);
         }
 
         let mut text = Label::default();
-        let selected = self.menu.selected as usize;
-        let value = self.value(ITEMS[selected].0, scope, ac);
-        let pinned = ITEMS[selected].0 == Item::Measure;
+        let value = self.value(selected, scope, ac);
+        let pinned = selected == Item::Measure;
         if !pinned {
-            text = label!("{}: ", ITEMS[selected].2);
+            text = label!("{name}: ");
         }
         text.push(value.as_bytes());
         let style = PopupStyle { at_top: false, pinned };
-        self.popup.draw(c, self.menu.is_open(), style, self.changed, time, text.as_bytes());
-        self.menu.draw(c, |c, x, y, i| {
+        ui.popup.draw(c, ui.menu.is_open(), style, ui.changed, time, text.as_bytes());
+        ui.menu.draw(c, |c, x, y, i| {
             let (item, above, name) = ITEMS[i as usize];
             draw_item(c, x, y, above, name, self.value(item, scope, ac).as_bytes());
         });
@@ -264,16 +267,16 @@ impl ScopeView {
     fn live_trace(&self, c: &mut Canvas, ch: usize, lane: Lane, start: i16) {
         let mut pen = Pen::new(lane);
         for x in 0..SCREEN {
-            let i = (start + x) as usize;
+            let i = (start + x) as i32;
             pen.column(c, x, self.min(ch, i) as i32, self.max(ch, i) as i32);
         }
     }
 
     /// A stopped screen can still be stretched in time and rescaled.
     fn frozen_trace(&self, c: &mut Canvas, scope: &Scope, ch: usize, lane: Lane, start: i16) {
-        let samples = |time: TimeBase| (time.span() as i32 + 1) as f32;
-        let zoom = samples(scope.time) / samples(scope.captured_time);
-        let every = zoom as usize;
+        let samples = |span: u16| (span as i32 + 1) as f32;
+        let zoom = samples(scope.time.span()) / samples(scope.captured_span());
+        let every = zoom as i32;
         let (range, captured) = (scope.channels[ch].range, scope.channels[ch].captured_range);
         let gain = GAINS[range.gain as usize] / GAINS[captured.gain as usize];
         let shift = range.offset_mv.wrapping_sub(captured.offset_mv) as f32;
@@ -283,13 +286,13 @@ impl ScopeView {
         for x in 0..SCREEN {
             let from_trigger = (x as i32 - scope.pretrigger as i32) as f32;
             let at = fma(from_trigger, zoom, scope.captured_pretrigger() as f32);
-            let at = start as f32 + fma(-from_middle, 1.0 - zoom, at);
+            // The original reads the start as unsigned: a negative one is far past the last column.
+            let at = start as u32 as f32 + fma(-from_middle, 1.0 - zoom, at);
             let i = at as i32;
             if !(0..scope.width as i32).contains(&i) {
                 continue;
             }
             let part = at - i as f32;
-            let i = i as usize;
             let (mut min, mut max) = (self.min(ch, i) as i32, self.max(ch, i) as i32);
             if zoom <= 1.0 {
                 let between = |a: i32, b: i16| {
@@ -310,18 +313,21 @@ impl ScopeView {
     }
 
     // Past the last column the original reads on into what follows in memory, mostly the next
-    // channel. That shows on a stopped screen that is zoomed out, so it is kept. Behind the last
-    // channel it finds the time of the last knob turn and draws a random spike: this reads zeros.
-    fn min(&self, ch: usize, i: usize) -> i16 {
-        self.columns.as_flattened().get(ch * 2 * MAX_WIDTH + i).copied().unwrap_or(0)
+    // channel. That shows on a stopped screen that is zoomed out, so it is kept. The same goes for
+    // columns before the first, on a running screen that was scrolled left before its width was
+    // made smaller. Outside the channels it finds other variables, such as the time of the last
+    // knob turn, and draws random spikes: this reads zeros.
+    fn min(&self, ch: usize, i: i32) -> i16 {
+        let i = (ch * 2 * MAX_WIDTH) as i32 + i;
+        let columns = self.columns.as_flattened();
+        usize::try_from(i).ok().and_then(|i| columns.get(i)).copied().unwrap_or(0)
     }
 
-    fn max(&self, ch: usize, i: usize) -> i16 {
-        self.min(ch, MAX_WIDTH + i)
+    fn max(&self, ch: usize, i: i32) -> i16 {
+        self.min(ch, MAX_WIDTH as i32 + i)
     }
 
-    fn trigger_marks(&self, c: &mut Canvas, scope: &Scope, lane: Lane) {
-        let selected = ITEMS[self.menu.selected as usize].0;
+    fn trigger_marks(&self, c: &mut Canvas, selected: Item, scope: &Scope, lane: Lane) {
         let range = scope.channels[scope.source as usize].range;
         let level = fma(scope.level_mv as f32, GAINS[range.gain as usize], range.offset_mv as f32);
         let y = (lane.middle as f32 - level * lane.half as f32 / FULL_SCALE_MV as f32) as i32;

@@ -2,9 +2,9 @@
 // the LEDs, and the settings after each event. Arguments: lissajous|voltmeter|tuner|note, seed, scenarios, steps,
 // _view (random use)|_sweep (settings only)|_tour (all menu entries)|_tones (chosen frequencies), folder.
 import java.io.*; import java.util.*;
-public class EmuMeters extends EmuVec {
-  static final long EV=0x20070400L,MENU=0x20001d78L,LISS=0x20001be4L,VOLT=0x20001b80L,TUNE=0x20001b6cL,SAVE=0x20070500L;
-  int screen,led0,led1; long enter,draw,events,save,restore; int saved; DataOutputStream o;
+public class EmuMeters extends EmuView {
+  static final long MENU=0x20001d78L,LISS=0x20001be4L,VOLT=0x20001b80L,TUNE=0x20001b6cL,SAVE=0x20070500L;
+  int screen; long enter,draw,events,save,restore; int saved; DataOutputStream o;
   @Override void fp(byte[] b){ int h1=(b[0]&255)|(b[1]&255)<<8,h2=(b[2]&255)|(b[3]&255)<<8; String d="s"+((h2>>12)*2+((h1>>6)&1)),m="s"+((h2&15)*2+((h2>>5)&1));
     if((h1&0xffbf)==0xfebb&&(h2&0xfd0)==0xa40){ wf(d,(float)Math.floor(f(m))); return; } // vrintm
     if((h1&0xffbf)==0xeeba&&(h2&0xfd0)==0xac0){ int bits=32-((h2&15)<<1|(h2>>5&1)); wf(d,(float)((int)r(d)/(double)(1L<<bits))); return; } // vcvt.f32.s32 d,d,#bits

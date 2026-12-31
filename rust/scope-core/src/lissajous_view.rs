@@ -5,7 +5,7 @@ use crate::{
     canvas::Canvas,
     label,
     lissajous::{LENGTH, Lissajous},
-    menu::{Event, Popup, PopupStyle, Screen, SideMenu, step},
+    menu::{Event, PopupStyle, Screen, Ui, step},
     scope::Range,
     scope_view::{GRIDS, PAIRS, draw_item, range_text},
     text::Label,
@@ -57,56 +57,48 @@ pub struct LissajousView {
     pub grid: u8,
     /// Points shown, [`POINTS`] to [`LENGTH`].
     pub count: u16,
-    menu: SideMenu,
-    popup: Popup,
-    /// When the knob was last turned with the menu closed. The original shares this between
-    /// the screens.
-    pub changed: u32,
 }
 
 impl LissajousView {
     pub const fn new() -> Self {
-        Self {
-            channel: 0,
-            axes: 0,
-            lines: false,
-            grid: 3,
-            count: POINTS as u16,
-            menu: SideMenu::new(ITEMS.len() as u8),
-            popup: Popup::new(),
-            changed: 0,
-        }
+        Self { channel: 0, axes: 0, lines: false, grid: 3, count: POINTS as u16 }
     }
 
     /// When the screen opens.
-    pub fn enter(&mut self) {
-        self.menu = SideMenu::new(ITEMS.len() as u8);
-        self.popup = Popup::new();
+    pub fn enter(ui: &mut Ui) {
+        ui.enter(ITEMS.len() as u8);
     }
 
     pub fn event(
         &mut self,
         event: Event,
+        ui: &mut Ui,
         engine: &mut Lissajous,
         ac: &mut [bool; CHANNELS],
         time: u32,
     ) -> Option<Screen> {
         match event {
-            Event::Click => self.menu.set_open(!self.menu.is_open()),
+            Event::Click => ui.menu.set_open(!ui.menu.is_open()),
             Event::LongPress => return Some(Screen::Menu),
-            Event::Turn(steps) if self.menu.is_open() => self.menu.turn(steps),
+            Event::Turn(steps) if ui.menu.is_open() => ui.menu.turn(steps),
             Event::Turn(steps) => {
-                self.changed = time;
-                self.change(steps, engine, ac);
+                ui.changed = time;
+                self.change(steps, ITEMS[ui.menu.selected as usize].0, engine, ac);
             }
         }
         None
     }
 
-    fn change(&mut self, steps: i32, engine: &mut Lissajous, ac: &mut [bool; CHANNELS]) {
+    fn change(
+        &mut self,
+        steps: i32,
+        item: Item,
+        engine: &mut Lissajous,
+        ac: &mut [bool; CHANNELS],
+    ) {
         let ch = self.channel as usize;
         let range = &mut engine.ranges[ch];
-        match ITEMS[self.menu.selected as usize].0 {
+        match item {
             Item::Run => engine.running = steps > 0,
             Item::Channel => self.channel = step(self.channel, steps, CHANNELS as u8 - 1),
             Item::Time => self.change_time(steps as i16, &mut engine.span),
@@ -147,19 +139,23 @@ impl LissajousView {
     }
 
     /// Draws the whole screen. `c` must be empty.
-    pub fn draw(&mut self, c: &mut Canvas, engine: &Lissajous, ac: &[bool; CHANNELS], time: u32) {
-        self.menu.update(time);
-        self.popup.update(time);
-
+    pub fn draw(
+        &self,
+        c: &mut Canvas,
+        ui: &mut Ui,
+        engine: &Lissajous,
+        ac: &[bool; CHANNELS],
+        time: u32,
+    ) {
         self.trace(c, engine);
         draw_grid(c, self.grid);
 
-        let (item, _, name) = ITEMS[self.menu.selected as usize];
+        let (item, _, name) = ITEMS[ui.menu.selected as usize];
         let mut text = label!("{name}: ");
         text.push(self.value(item, engine, ac).as_bytes());
         let style = PopupStyle { at_top: false, pinned: false };
-        self.popup.draw(c, self.menu.is_open(), style, self.changed, time, text.as_bytes());
-        self.menu.draw(c, |c, x, y, i| {
+        ui.popup.draw(c, ui.menu.is_open(), style, ui.changed, time, text.as_bytes());
+        ui.menu.draw(c, |c, x, y, i| {
             let (item, above, name) = ITEMS[i as usize];
             draw_item(c, x, y, above, name, self.value(item, engine, ac).as_bytes());
         });

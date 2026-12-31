@@ -6,7 +6,7 @@ use crate::{
     assets::{DIGITS, SMALL},
     canvas::{Align, Canvas, Rect},
     label,
-    menu::{Event, Popup, PopupStyle, Screen, SideMenu, step},
+    menu::{Event, PopupStyle, Screen, Ui, step},
     scope_view::draw_item,
     text::Label,
     voltmeter::Voltmeter,
@@ -19,39 +19,33 @@ pub struct VoltmeterView {
     pub channel: u8,
     /// Shows the RMS value instead of the mean.
     pub rms: bool,
-    menu: SideMenu,
-    popup: Popup,
-    /// When the knob was last turned with the menu closed. The original shares this between
-    /// the screens.
-    pub changed: u32,
 }
 
 impl VoltmeterView {
     pub const fn new() -> Self {
-        Self {
-            channel: 0,
-            rms: false,
-            menu: SideMenu::new(ITEMS.len() as u8),
-            popup: Popup::new(),
-            changed: 0,
-        }
+        Self { channel: 0, rms: false }
     }
 
     /// When the screen opens. The extremes start again.
-    pub fn enter(&mut self, engine: &mut Voltmeter) {
-        self.menu = SideMenu::new(ITEMS.len() as u8);
-        self.popup = Popup::new();
+    pub fn enter(ui: &mut Ui, engine: &mut Voltmeter) {
+        ui.enter(ITEMS.len() as u8);
         engine.reset = true;
     }
 
-    pub fn event(&mut self, event: Event, engine: &mut Voltmeter, time: u32) -> Option<Screen> {
+    pub fn event(
+        &mut self,
+        event: Event,
+        ui: &mut Ui,
+        engine: &mut Voltmeter,
+        time: u32,
+    ) -> Option<Screen> {
         match event {
-            Event::Click => self.menu.set_open(!self.menu.is_open()),
+            Event::Click => ui.menu.set_open(!ui.menu.is_open()),
             Event::LongPress => return Some(Screen::Menu),
-            Event::Turn(steps) if self.menu.is_open() => self.menu.turn(steps),
+            Event::Turn(steps) if ui.menu.is_open() => ui.menu.turn(steps),
             Event::Turn(steps) => {
-                self.changed = time;
-                match self.menu.selected {
+                ui.changed = time;
+                match ui.menu.selected {
                     0 => self.channel = step(self.channel, steps, CHANNELS as u8 - 1),
                     1 => self.rms = steps > 0,
                     _ => engine.reset = true,
@@ -62,10 +56,7 @@ impl VoltmeterView {
     }
 
     /// Draws the whole screen. `c` must be empty.
-    pub fn draw(&mut self, c: &mut Canvas, engine: &Voltmeter, time: u32) {
-        self.menu.update(time);
-        self.popup.update(time);
-
+    pub fn draw(&self, c: &mut Canvas, ui: &mut Ui, engine: &Voltmeter, time: u32) {
         let values = if self.rms { &engine.rms } else { &engine.mean };
         let held = values[self.channel as usize];
         let digits = label!("{:+05}", held.now as i32);
@@ -81,15 +72,15 @@ impl VoltmeterView {
         let kind: &[u8] = if self.rms { b"AC" } else { b"DC" };
         c.big_text(104, 46, kind, &SMALL, true, Align::Center, 2);
 
-        let selected = self.menu.selected;
+        let selected = ui.menu.selected;
         let mut text = Label::default();
         if selected < 2 {
             text = label!("{}: ", ITEMS[selected as usize]);
         }
         text.push(self.value(selected).as_bytes());
         let style = PopupStyle { at_top: false, pinned: false };
-        self.popup.draw(c, self.menu.is_open(), style, self.changed, time, text.as_bytes());
-        self.menu.draw(c, |c, x, y, i| {
+        ui.popup.draw(c, ui.menu.is_open(), style, ui.changed, time, text.as_bytes());
+        ui.menu.draw(c, |c, x, y, i| {
             draw_item(c, x, y, "", ITEMS[i as usize], self.value(i).as_bytes());
         });
     }

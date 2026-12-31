@@ -60,7 +60,7 @@ public class EmuSpectrum extends EmuVec {
       for(int k=0;k<steps;k++){ ms+=R.nextInt(4)==0?rnd(300,1500):rnd(11,120); int what=R.nextInt(24); int size=i32(S+0x24),turn=(R.nextInt(3)==0?1:rnd(1,3))*(R.nextBoolean()?1:-1);
         if(what<2) event(o,3,0); else if(what<7){ if(u8(MENU+0x59)==0) event(o,3,0); event(o,5,R.nextInt(3)==0?rnd(1,5)*(R.nextBoolean()?1:-1):turn); if(R.nextInt(3)>0) event(o,3,0); }
         else if(what<17){ int item=u8(MENU+0x56); if(item==10&&R.nextInt(3)>0) turn*=rnd(1,40); if(item==0&&R.nextInt(3)==0) turn=1; event(o,5,turn); }
-        else if(what==17){ kind=rnd(0,7); g=new int[]{rnd(20,9000),rnd(1,5000),rnd(-900,900)}; } else if(what==18) save(o); else if(what==19&&R.nextInt(3)==0) restore(o); else if(what==20&&R.nextInt(3)==0){ event(o,4,0); ms+=rnd(400,2000); for(int i=0;i<4;i++){ ms+=20; call(0x1000f910L,ms); } call(0x10003968L); w8(MENU+0x57,0); o.write(6); } // the menu screen takes a while. +0x57: the original forgets to reset which item it scrolled to, and then can show the wrong one
+        else if(what==17){ kind=rnd(0,7); g=new int[]{rnd(20,9000),rnd(1,5000),rnd(-900,900)}; } else if(what==18) save(o); else if(what==19&&R.nextInt(3)==0) restore(o); else if(what==20&&R.nextInt(3)==0){ event(o,4,0); ms+=rnd(400,2000); for(int i=0;i<4;i++){ ms+=20; call(0x1000f910L,ms); } call(0x10003968L); o.write(6); } // the menu screen takes a while.
         if(R.nextInt(3)>0&&i32(S+0x40)<i32(S+0x24)) push(o,R.nextInt(5)==0?rnd(1,size):i32(S+0x24)-i32(S+0x40)+rnd(0,9));
         draw(o); }
       save(o); o.write(9); }

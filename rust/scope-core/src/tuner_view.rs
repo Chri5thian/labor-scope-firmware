@@ -5,7 +5,7 @@ use crate::{
     assets::{ARROW, MARKER, SMALL, TINY, TITLE},
     canvas::{Align, Canvas, Rect, Rotation},
     fma, label,
-    menu::{Event, Popup, PopupStyle, Screen, SideMenu, step},
+    menu::{Event, PopupStyle, Screen, Ui, step},
     scope_view::draw_item,
     tuner::Tuner,
 };
@@ -47,31 +47,25 @@ impl Reading {
 #[derive(Clone, Debug)]
 pub struct TunerView {
     pub channel: u8,
-    menu: SideMenu,
-    popup: Popup,
-    /// When the knob was last turned with the menu closed. The original shares this between
-    /// the screens.
-    pub changed: u32,
 }
 
 impl TunerView {
     pub const fn new() -> Self {
-        Self { channel: 0, menu: SideMenu::new(1), popup: Popup::new(), changed: 0 }
+        Self { channel: 0 }
     }
 
     /// When the screen opens.
-    pub fn enter(&mut self) {
-        self.menu = SideMenu::new(1);
-        self.popup = Popup::new();
+    pub fn enter(ui: &mut Ui) {
+        ui.enter(1);
     }
 
-    pub fn event(&mut self, event: Event, time: u32) -> Option<Screen> {
+    pub fn event(&mut self, event: Event, ui: &mut Ui, time: u32) -> Option<Screen> {
         match event {
-            Event::Click => self.menu.set_open(!self.menu.is_open()),
+            Event::Click => ui.menu.set_open(!ui.menu.is_open()),
             Event::LongPress => return Some(Screen::Menu),
-            Event::Turn(steps) if self.menu.is_open() => self.menu.turn(steps),
+            Event::Turn(steps) if ui.menu.is_open() => ui.menu.turn(steps),
             Event::Turn(steps) => {
-                self.changed = time;
+                ui.changed = time;
                 self.channel = step(self.channel, steps, CHANNELS as u8 - 1);
             }
         }
@@ -91,10 +85,7 @@ impl TunerView {
     }
 
     /// Draws the whole screen. `c` must be empty.
-    pub fn draw(&mut self, c: &mut Canvas, engine: &Tuner, time: u32) {
-        self.menu.update(time);
-        self.popup.update(time);
-
+    pub fn draw(&self, c: &mut Canvas, ui: &mut Ui, engine: &Tuner, time: u32) {
         let frequency = self.frequency(engine);
         let Reading { octave, semitone, cents } = Reading::new(frequency);
         draw_dial(c, cents);
@@ -129,8 +120,8 @@ impl TunerView {
         let channel = label!("{}", self.channel + 1);
         let style = PopupStyle { at_top: false, pinned: false };
         let text = label!("Ch: {}", self.channel + 1);
-        self.popup.draw(c, self.menu.is_open(), style, self.changed, time, text.as_bytes());
-        self.menu.draw(c, |c, x, y, _| draw_item(c, x, y, "", "Ch", channel.as_bytes()));
+        ui.popup.draw(c, ui.menu.is_open(), style, ui.changed, time, text.as_bytes());
+        ui.menu.draw(c, |c, x, y, _| draw_item(c, x, y, "", "Ch", channel.as_bytes()));
     }
 
     /// Settings in the layout of the original's state file.

@@ -5,7 +5,7 @@ use crate::{
     assets::ARROW,
     canvas::{Canvas, Rotation},
     label,
-    menu::{Event, Popup, PopupStyle, Screen, SideMenu, step, step_wide},
+    menu::{Event, PopupStyle, Screen, Ui, step, step_wide},
     scope_view::draw_item,
     spectrum::{COLUMNS, NYQUIST, Spectrum},
     text::Label,
@@ -51,57 +51,51 @@ pub struct SpectrumView {
     pub grid: bool,
     pub cursor: u8,
     columns: [i16; COLUMNS],
-    menu: SideMenu,
-    popup: Popup,
-    changed: u32,
 }
 
 impl SpectrumView {
     pub const fn new() -> Self {
-        Self {
-            channel: 0,
-            volts: 10,
-            grid: true,
-            cursor: 0,
-            columns: [0; COLUMNS],
-            menu: SideMenu::new(ITEMS.len() as u8),
-            popup: Popup::new(),
-            changed: 0,
-        }
+        Self { channel: 0, volts: 10, grid: true, cursor: 0, columns: [0; COLUMNS] }
     }
 
     /// When the screen opens.
-    pub fn enter(&mut self) {
-        self.menu = SideMenu::new(ITEMS.len() as u8);
-        self.popup = Popup::new();
+    pub fn enter(ui: &mut Ui) {
+        ui.enter(ITEMS.len() as u8);
     }
 
     pub fn event(
         &mut self,
         event: Event,
+        ui: &mut Ui,
         spectrum: &mut Spectrum,
         ac: &mut [bool; CHANNELS],
         time: u32,
     ) -> Option<Screen> {
         match event {
-            Event::Click => self.menu.set_open(!self.menu.is_open()),
+            Event::Click => ui.menu.set_open(!ui.menu.is_open()),
             Event::LongPress => return Some(Screen::Menu),
-            Event::Turn(steps) if self.menu.is_open() => self.menu.turn(steps),
+            Event::Turn(steps) if ui.menu.is_open() => ui.menu.turn(steps),
             Event::Turn(steps) => {
-                self.changed = time;
-                self.change(steps, spectrum, ac);
+                ui.changed = time;
+                self.change(steps, ITEMS[ui.menu.selected as usize].0, spectrum, ac);
             }
         }
         None
     }
 
-    fn change(&mut self, steps: i32, spectrum: &mut Spectrum, ac: &mut [bool; CHANNELS]) {
+    fn change(
+        &mut self,
+        steps: i32,
+        item: Item,
+        spectrum: &mut Spectrum,
+        ac: &mut [bool; CHANNELS],
+    ) {
         let switch = |on: bool| step(on as u8, steps, 1) == 1;
         let double = |value: u32| {
             let times = steps.unsigned_abs().min(15);
             if steps > 0 { value << times } else { value >> times }
         };
-        match ITEMS[self.menu.selected as usize].0 {
+        match item {
             Item::Run if steps > 0 => spectrum.run(),
             Item::Run => spectrum.stop(),
             Item::Channel => self.channel = step(self.channel, steps, CHANNELS as u8 - 1),
@@ -134,12 +128,11 @@ impl SpectrumView {
     pub fn draw(
         &mut self,
         c: &mut Canvas,
+        ui: &mut Ui,
         spectrum: &mut Spectrum,
         ac: &[bool; CHANNELS],
         time: u32,
     ) {
-        self.menu.update(time);
-        self.popup.update(time);
         if spectrum.ready() {
             spectrum.calculate(self.channel as usize, &mut self.columns);
         }
@@ -148,7 +141,7 @@ impl SpectrumView {
         }
         self.trace(c, spectrum);
 
-        let (item, _, name) = ITEMS[self.menu.selected as usize];
+        let (item, _, name) = ITEMS[ui.menu.selected as usize];
         match item {
             Item::Cursor => {
                 let x = self.cursor as i16;
@@ -158,7 +151,7 @@ impl SpectrumView {
             Item::Peak => {
                 let y = self.peak_row(spectrum);
                 c.circle(spectrum.column(spectrum.peak_frequency()), y, 3, true);
-                self.popup.make_room(y < 32, self.menu.is_open());
+                ui.popup.make_room(y < 32, ui.menu.is_open());
             }
             _ => {}
         }
@@ -167,8 +160,8 @@ impl SpectrumView {
         let mut text = if pinned { Label::default() } else { label!("{name}: ") };
         text.push(self.value(item, spectrum, ac, ", ").as_bytes());
         let style = PopupStyle { at_top: pinned, pinned };
-        self.popup.draw(c, self.menu.is_open(), style, self.changed, time, text.as_bytes());
-        self.menu.draw(c, |c, x, y, i| {
+        ui.popup.draw(c, ui.menu.is_open(), style, ui.changed, time, text.as_bytes());
+        ui.menu.draw(c, |c, x, y, i| {
             let (item, above, name) = ITEMS[i as usize];
             let value = self.value(item, spectrum, ac, "\n");
             let value = value.as_bytes();

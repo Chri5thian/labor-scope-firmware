@@ -1,5 +1,6 @@
 //! Parts that several screens share: the side menu that slides in from the right, and the
-//! popup that shows a value while it is being changed. Times are in milliseconds.
+//! popup that shows a value while it is being changed. [`Ui`] has the only copy, as in the
+//! original. Times are in milliseconds.
 
 use core::ops::RangeInclusive;
 
@@ -28,14 +29,19 @@ impl Slide {
         *self = Self { target, from: self.now, started: self.clock, moving: true, ..*self };
     }
 
-    /// Call once at the start of every frame.
-    pub fn update(&mut self, time: u32) {
+    /// Jumps to 0. A running move goes on, now to 0 and still from where it started.
+    fn reset(&mut self) {
+        (self.now, self.target) = (0, 0);
+    }
+
+    fn update(&mut self, time: u32) {
         const ONE: u32 = 0x10000;
         self.clock = time;
-        if !self.moving {
+        // When the clock runs over, after 49.7 days, a running move stops until the next one.
+        if !self.moving || time < self.started {
             return;
         }
-        let elapsed = time.wrapping_sub(self.started);
+        let elapsed = time - self.started;
         if elapsed >= Self::DURATION {
             self.now = self.target;
             self.moving = false;
@@ -52,6 +58,9 @@ impl Slide {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SideMenu {
     pub selected: u8,
+    /// Item of the last scroll. Another screen starts at item 0 but leaves this, so turning
+    /// back to it at once does not scroll.
+    last: u8,
     count: u8,
     open: bool,
     width: Slide,
@@ -62,8 +71,20 @@ impl SideMenu {
     const WIDTH: i16 = 54;
     const ITEM: i16 = HEIGHT as i16;
 
-    pub const fn new(count: u8) -> Self {
-        Self { selected: 0, count, open: false, width: Slide::REST, scroll: Slide::REST }
+    /// One item, until the first screen opens.
+    const NEW: Self = Self {
+        selected: 0,
+        last: 0,
+        count: 1,
+        open: false,
+        width: Slide::REST,
+        scroll: Slide::REST,
+    };
+
+    fn enter(&mut self, count: u8) {
+        (self.selected, self.count, self.open) = (0, count, false);
+        self.width.reset();
+        self.scroll.reset();
     }
 
     pub fn is_open(&self) -> bool {
@@ -77,16 +98,11 @@ impl SideMenu {
 
     /// Turn of the knob while the menu is open.
     pub fn turn(&mut self, steps: i32) {
-        let selected = (self.selected as i32 + steps).clamp(0, self.count as i32 - 1) as u8;
-        if selected != self.selected {
-            self.selected = selected;
-            self.scroll.go(selected as i16 * Self::ITEM);
+        self.selected = step_wide(self.selected as i16, steps, 0..=self.count as i16 - 1) as u8;
+        if self.selected != self.last {
+            self.last = self.selected;
+            self.scroll.go(self.selected as i16 * Self::ITEM);
         }
-    }
-
-    pub fn update(&mut self, time: u32) {
-        self.width.update(time);
-        self.scroll.update(time);
     }
 
     /// `item` draws one setting, given its centre, its top and its index.
@@ -122,14 +138,6 @@ pub struct PopupStyle {
 }
 
 impl Popup {
-    pub const fn new() -> Self {
-        Self { position: Slide::REST }
-    }
-
-    pub fn update(&mut self, time: u32) {
-        self.position.update(time);
-    }
-
     /// Moves a popup at the top to the bottom while something else is drawn at the top.
     pub fn make_room(&mut self, top_taken: bool, menu_open: bool) {
         let target = if top_taken { 68 } else { 20 };
@@ -169,6 +177,40 @@ impl Popup {
         c.fill_rect(Rect::new((screen - width + 2) / 2, top + 1, width - 2, 14), false);
         c.round_rect(Rect::new((screen - width) / 2, top, width, 16), 2, true);
         c.text(screen / 2, top + 4, &line[..text.len()], &SMALL, true, Align::Center);
+    }
+}
+
+/// The menu, the popup and the time of the last change, shared by all screens with a menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ui {
+    pub menu: SideMenu,
+    pub popup: Popup,
+    /// When the knob was last turned with the menu closed, on any screen with a menu.
+    pub changed: u32,
+}
+
+impl Ui {
+    pub const fn new() -> Self {
+        Self { menu: SideMenu::NEW, popup: Popup { position: Slide::REST }, changed: 0 }
+    }
+
+    /// Call once at the start of every frame, on every screen, before opening another screen.
+    pub fn update(&mut self, time: u32) {
+        self.menu.width.update(time);
+        self.menu.scroll.update(time);
+        self.popup.position.update(time);
+    }
+
+    /// When a screen with a menu of `count` items opens.
+    pub fn enter(&mut self, count: u8) {
+        self.menu.enter(count);
+        self.popup.position.reset();
+    }
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
