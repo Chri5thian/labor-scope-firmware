@@ -418,7 +418,7 @@ fn step_mv(value: i16, steps: i32) -> i16 {
     (value as i32 + steps.wrapping_mul(STEP_MV) as i16 as i32).clamp(-LIMIT_MV, LIMIT_MV) as i16
 }
 
-/// Volts from the middle to the edge of the screen.
+/// Volts per grid line.
 pub(crate) fn range_text(gain: u8) -> Label {
     let volts = 5.0 / GAINS[gain as usize];
     if volts < 1.0 { label!("{:.0} mV", volts * 1000.0) } else { label!("{volts:.0} V") }
