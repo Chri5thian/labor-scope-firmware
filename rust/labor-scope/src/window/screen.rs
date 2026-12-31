@@ -69,15 +69,18 @@ impl Screen {
                 let grid_lines = volts / input.range + input.offset / RANGES[0];
                 zero - height / 4. * grid_lines
             };
+            let mut last = zero;
             let points: Vec<_> = trace
                 .volts(channel, &self.setup)
                 .enumerate()
                 .flat_map(|(column, (low, high))| {
                     let x = x_of(column as f32 + 0.5);
                     let ends = [(x, y_of(low)), (x, y_of(high))];
-                    // One point where both are the same, and up and down in turns otherwise.
+                    // One point where both are the same, otherwise first the one nearest to the last.
                     let count = if ends[0].1 == ends[1].1 { 1 } else { 2 };
-                    let ends = if column % 2 == 0 { ends } else { [ends[1], ends[0]] };
+                    let turned = (last - ends[1].1).abs() < (last - ends[0].1).abs();
+                    let ends = if turned { [ends[1], ends[0]] } else { ends };
+                    last = ends[1].1;
                     ends.into_iter().take(count)
                 })
                 .collect();
