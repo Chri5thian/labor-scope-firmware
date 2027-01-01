@@ -464,6 +464,8 @@ impl Take {
         py.detach(|| {
             let mut tape = Tape::create(&path, overwrite)?;
             let (frames, gaps) = (self.timeline.frames(), &self.timeline.gaps);
+            // For a block that starts with missing samples.
+            tape.last = frames.first().copied().unwrap_or_default();
             // As they came in, without what fills the gaps: a CSV file leaves those out.
             let (mut from, mut lost, mut gap) = (0, 0, false);
             for next in gaps.iter().map(Some).chain([None]) {

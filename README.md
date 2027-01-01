@@ -51,6 +51,21 @@ own: it is the audio output of the Labor, so its height follows the volume there
 Open the Scope screen on the Labor Scope: only then does it send new pictures. `--no-default-features`
 builds the program without the window.
 
+### Downloads
+
+GitHub builds the programs with every push: open the newest green run under Actions, and take the file for
+your system under Artifacts (this needs a GitHub account). A version with a tag is also under Releases, once
+it is published there.
+
+- Windows: start `labor-scope.exe`. Windows may warn that it does not know the program.
+- macOS: the program is not signed, so macOS refuses it at first. Once, in its folder:
+  `xattr -d com.apple.quarantine labor-scope`. It is for both Apple silicon and Intel.
+- Linux: `labor-scope` needs a desktop with the libraries `libxcb1`, `libxkbcommon0` and
+  `libxkbcommon-x11-0`. `labor-scope-terminal` does not need them and has everything but the window.
+
+### Build it yourself
+
+On a Mac the window needs Xcode, as the command line tools alone cannot compile its graphics.
 On Linux the window needs the development files of Wayland, xkbcommon (with its X11 part), XCB and
 fontconfig; `.github/workflows/ci.yml` has the names for Ubuntu. If the port may not be opened, add
 yourself to the group that owns it, mostly `dialout`, and log in again. The program has not run on a Mac

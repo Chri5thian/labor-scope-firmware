@@ -101,6 +101,8 @@ impl Take {
     /// Writes a part to a new file, in steps that do not keep the reader waiting.
     pub fn save(&self, mut part: Range<usize>, path: PathBuf) -> io::Result<(PathBuf, Done)> {
         let mut tape = Tape::create(&path, false)?;
+        // For a part that starts where samples are missing.
+        tape.last = self.timeline().frames().get(part.start).copied().unwrap_or_default();
         while !part.is_empty() {
             let batch = next_batch(&self.timeline(), part.clone());
             part.start += batch.lost as usize + batch.frames.len();
@@ -516,6 +518,13 @@ mod tests {
         }
     }
 
+    /// Comes once the file is done.
+    fn trouble(feed: &Feed) -> String {
+        let found = std::cell::OnceCell::new();
+        wait_for(feed, |_| feed.trouble().is_some_and(|why| found.set(why).is_ok()));
+        found.into_inner().unwrap()
+    }
+
     fn folder(name: &str) -> PathBuf {
         let name = format!("labor-scope-{name}-{}", std::process::id());
         let folder = std::env::temp_dir().join(name);
@@ -720,10 +729,12 @@ mod tests {
 
         let take = feed.state().take.unwrap();
         let frames = take.timeline().frames().to_vec();
-        let bytes = std::fs::read(&path).unwrap();
-        let in_file = bytes[44..].as_chunks().0.iter().map(|b| f32::from_le_bytes(*b) * 10_000.0);
-        let in_file: Vec<_> = in_file.map(|mv| mv.round() as i16).collect();
-        assert_eq!(in_file, frames.as_flattened());
+        let volts = |path: &std::path::Path| -> Vec<i16> {
+            let bytes = std::fs::read(path).unwrap();
+            let values = bytes[44..].as_chunks().0.iter().map(|b| f32::from_le_bytes(*b) * 1e4);
+            values.map(|mv| mv.round() as i16).collect()
+        };
+        assert_eq!(volts(&path), frames.as_flattened());
 
         // A part has the same gaps: it starts in the first one, and has the second one. The Scope
         // missed some at both.
@@ -731,6 +742,10 @@ mod tests {
         assert_eq!(done, Done::Samples(Taped { samples: 73, lost: 20, gaps: 2 }));
         assert_eq!(rows(&part), 53);
         assert!(take.save(0..9, part).is_err(), "never over an existing file");
+        // Missing samples look the same in the file as in the window.
+        let wav = folder.join("part.wav");
+        take.save(1010..1083, wav.clone()).unwrap();
+        assert_eq!(volts(&wav), frames[1010..1083].as_flattened());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -744,8 +759,7 @@ mod tests {
             wait_for(&feed, |_| lock(&scope.0).recording);
         };
         let stopped = |why: &str| {
-            wait_for(&feed, |state| state.recording.is_none());
-            let trouble = feed.trouble().unwrap();
+            let trouble = trouble(&feed);
             assert!(trouble.contains(why), "{trouble}");
             feed.state().take.unwrap().timeline().len()
         };
@@ -817,9 +831,8 @@ mod tests {
             scope.send(Ok(flat(i))).unwrap();
         }
         scope.send(Err(io::Error::other("Unplugged."))).unwrap();
-        wait_for(&feed, |state| !state.connected());
+        let trouble = trouble(&feed);
         assert!(!feed.recording());
-        let trouble = feed.trouble().unwrap();
         assert!(trouble.starts_with("Recording stopped: Unplugged. Saved 2 pictures"), "{trouble}");
         assert!(feed.trouble().is_none(), "says it once");
         scope.send(Ok(flat(9))).unwrap();

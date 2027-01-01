@@ -322,6 +322,27 @@ fn takes_requests_in_any_pieces() {
 }
 
 #[test]
+fn finds_a_request_after_stray_bytes() {
+    for stray in [&[0x0d][..], &[0xee], &[0xee, 0xff, 0xc0], &[7; 11], &[0xee; 64]] {
+        let mut scope = Scope::ready();
+        assert_eq!(scope.give(2, stray), "ACK");
+        scope.read();
+        assert_eq!(scope.give(2, &request(1)), "ACK");
+        assert_eq!(scope.read(), packets(&[0]), "{stray:?}");
+    }
+    // Also when there was no room for all of them.
+    let mut scope = Scope::ready();
+    scope.main_runs = false;
+    while scope.give(2, &[7; 64]) == "ACK" {}
+    scope.main_runs = true;
+    for _ in 0..50 {
+        scope.run();
+    }
+    assert_eq!(scope.give(2, &request(1)), "ACK");
+    assert_eq!(scope.read(), packets(&[0]));
+}
+
+#[test]
 fn sends_the_next_part_behind_the_first() {
     let mut scope = Scope::ready();
     scope.give(2, &request(1));

@@ -93,7 +93,33 @@ struct State {
 
 struct Recording {
     seconds: f64,
+    /// As the Scope shows it, so without DC where the coupling is AC. The file has it all.
     newest: Timeline,
+    /// The DC so far, in millivolts.
+    dc: Option<[f32; CHANNELS]>,
+}
+
+impl Recording {
+    fn new() -> Self {
+        Self { seconds: 0.0, newest: Timeline::default(), dc: None }
+    }
+
+    /// Does what the AC coupling of the Scope does.
+    fn couple(&mut self, frames: &mut [[i16; CHANNELS]], settings: &Settings) {
+        let Some(first) = frames.first() else { return };
+        let dc = self.dc.get_or_insert(first.map(f32::from));
+        let ac: [_; CHANNELS] =
+            std::array::from_fn(|ch| settings.get(Setting::Coupling(ch as u8)) == 1);
+        for frame in frames {
+            for ((mv, dc), ac) in frame.iter_mut().zip(&mut *dc).zip(ac) {
+                let without = *mv as f32 - *dc;
+                *dc += without * 0.0005;
+                if ac {
+                    *mv = without as i16;
+                }
+            }
+        }
+    }
 }
 
 impl State {
@@ -243,8 +269,7 @@ impl<F: FnMut() -> io::Result<Source>> Reader<F> {
                 match started {
                     Ok(tape) => {
                         self.tape = Some(tape);
-                        let newest = Timeline::default();
-                        state.recording = Some(Recording { seconds: 0.0, newest });
+                        state.recording = Some(Recording::new());
                     }
                     Err(e) => state.note = Some(e.to_string()),
                 }
@@ -282,11 +307,15 @@ impl<F: FnMut() -> io::Result<Source>> Reader<F> {
             None
         };
         let mut state = lock(&self.state);
-        state.settings = settings.or(state.settings);
+        let settings = settings.or(state.settings);
+        state.settings = settings;
         if let Some(recording) = &mut state.recording {
             recording.seconds = seconds;
             // After a long sleep of the computer more can be missing than is ever shown.
             batch.lost = batch.lost.min(LONGEST as u64);
+            if let Some(settings) = &settings {
+                recording.couple(&mut batch.frames, settings);
+            }
             recording.newest.add(&batch);
             let frames = recording.newest.frames();
             if frames.len() > 2 * LONGEST {
@@ -1174,6 +1203,30 @@ mod tests {
         assert_eq!(start(&timeline, &settings, &setup), 3000 - setup.width);
         timeline = Timeline::default();
         assert_eq!(start(&timeline, &settings, &setup), 0);
+    }
+
+    #[test]
+    fn a_recording_shows_ac_coupling_as_the_scope_does() {
+        let mut settings = Source::demo().settings().unwrap().unwrap();
+        settings.set(Setting::Coupling(0), 1);
+        let setup = Setup::from(&settings);
+        let signal = |i: usize| {
+            let mv = (3000.0 + 50.0 * (i as f32 * 0.0575).sin()) as i16;
+            [mv, mv, 0]
+        };
+        let phase = |samples: usize| {
+            let mut recording = Recording::new();
+            let mut frames: Vec<_> = (0..samples).map(signal).collect();
+            frames.chunks_mut(126).for_each(|part| recording.couple(part, &settings));
+            let end = frames[samples - 2000..].iter();
+            assert!(end.clone().all(|f| f[0].abs() < 60 && f[1] > 2900), "only channel 1");
+            recording.newest.add(&Batch { frames, ..Default::default() });
+            (start(&recording.newest, &settings, &setup) as f32 * 0.0575 / std::f32::consts::TAU)
+                .fract()
+        };
+        let (one, other) = (phase(30_000), phase(30_100));
+        let apart = (one - other).abs();
+        assert!(apart.min(1.0 - apart) < 0.02, "{one} {other}");
     }
 
     #[test]

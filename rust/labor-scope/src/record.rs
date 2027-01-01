@@ -206,7 +206,8 @@ impl Taped {
 pub struct Tape {
     out: BufWriter<File>,
     wav: bool,
-    last: Frame,
+    /// The value before: it fills the place of missing samples.
+    pub last: Frame,
     flushed: u64,
     pub done: Taped,
 }

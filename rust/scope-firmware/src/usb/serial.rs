@@ -33,6 +33,8 @@ const CONFIGURATION: [u8; 75] = [
 const PACKET: usize = 64;
 /// What `send` gets at a time.
 const PART: usize = 768;
+/// Each request starts with this.
+const START: [u8; 4] = [0xee, 0xff, 0xc0, 0xa5];
 
 pub struct Serial<'a, B: UsbBus> {
     _notify: EndpointIn<'a, B>,
@@ -75,9 +77,16 @@ impl<'a, B: UsbBus> Serial<'a, B> {
         }
     }
 
-    /// The next 8 bytes, once there are as many.
+    /// The next 8 bytes from the start of a request, once there are as many.
     pub fn request(&mut self) -> Option<[u8; 8]> {
+        // Bytes of another program must not shift all requests after them.
+        while self.received.iter().zip(&START).any(|(byte, start)| byte != start) {
+            self.received.pop_front();
+        }
         if self.received.len() < 8 {
+            if self.held {
+                self.receive();
+            }
             return None;
         }
         let request = from_fn(|_| self.received.pop_front().unwrap());

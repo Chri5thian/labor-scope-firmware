@@ -40,6 +40,8 @@ struct Scope {
     /// Requests so far, and after how many the cable goes.
     sent: usize,
     last: usize,
+    /// The answer to this request comes too late.
+    late: Option<usize>,
 }
 
 impl Scope {
@@ -62,6 +64,7 @@ impl Scope {
             speed: 35,
             sent: 0,
             last: usize::MAX,
+            late: None,
         };
         scope.run(60_000);
         scope
@@ -112,7 +115,12 @@ impl Write for Usb {
 
 impl Read for Usb {
     fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
-        let out = &mut self.0.borrow_mut().out;
+        let mut scope = self.0.borrow_mut();
+        if scope.late == Some(scope.sent) {
+            scope.late = None;
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let out = &mut scope.out;
         let count = to.len().min(64).min(out.len());
         out.drain(..count).zip(to).for_each(|(from, to)| *to = from);
         if count == 0 { Err(io::ErrorKind::TimedOut.into()) } else { Ok(count) }
@@ -277,6 +285,27 @@ fn a_lost_cable_costs_nothing_that_was_received() {
     }
     assert_eq!(link.samples().unwrap().frames.len(), 10 * 126);
     assert_eq!(link.samples().unwrap_err().to_string(), "Unplugged.");
+}
+
+/// The late answer must not be taken for the answer to the next question.
+#[test]
+fn a_late_answer_harms_nothing_after_it() {
+    for stop in [false, true] {
+        let scope = Usb::new(sines);
+        let mut link = scope.link();
+        link.start_recording().unwrap();
+        scope.0.borrow_mut().run(1000);
+        let third = scope.0.borrow().sent + 3;
+        scope.0.borrow_mut().late = Some(third);
+        assert!(!link.samples().unwrap().frames.is_empty());
+        assert_eq!(scope.0.borrow().late, None);
+        if stop {
+            link.stop_recording().unwrap();
+            link.read().unwrap();
+        } else {
+            link.change(&parse("time=5").unwrap()).unwrap();
+        }
+    }
 }
 
 #[test]

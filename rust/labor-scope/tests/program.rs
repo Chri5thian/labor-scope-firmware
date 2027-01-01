@@ -140,6 +140,10 @@ fn settings_and_recording() {
     assert_eq!(text, "time=5ms\nrange1=200mV\nrange2=200mV\nrange3=200mV\nposition=512\n");
     assert!(String::from_utf8_lossy(&set.stderr).contains("position: the Scope cannot do 900"));
     assert!(!program(&["set", "--demo", "time=fast"]).status.success());
+    // The second one is meant, so this is no surprise.
+    let set = program(&["set", "--demo", "range=1V", "range2=500mV"]);
+    assert_eq!(String::from_utf8(set.stdout).unwrap(), "range1=1V\nrange3=1V\nrange2=500mV\n");
+    assert!(set.stderr.is_empty());
 
     let path = std::env::temp_dir().join(format!("labor-scope-take-{}.wav", std::process::id()));
     let _ = std::fs::remove_file(&path);

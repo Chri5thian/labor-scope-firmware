@@ -351,6 +351,8 @@ def test_missing_samples(tmp_path):
         np.testing.assert_allclose(volts, expected, atol=1e-6)
         assert [block.gaps for block in blocks] == [[], [(300, 300)], [(0, None)]]
         assert blocks[2].time[0] == pytest.approx(315 / RATE)
+        blocks[1].save(tmp_path / "block.wav")
+        np.testing.assert_allclose(read_wav(tmp_path / "block.wav"), blocks[1].volts, atol=1e-6)
 
         # Now it goes silent in the middle. What came in before that is kept.
         with pytest.raises(ConnectionError, match=r"not answer\. The first 0\.0 seconds are saved"):

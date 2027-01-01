@@ -285,7 +285,10 @@ impl<P: Read + Write> Link<P> {
             self.dirty = true;
             return Err(error);
         }
-        self.with(Self::read_samples, |_| Err(original("record without gaps")))
+        let batch = self.with(Self::read_samples, |_| Err(original("record without gaps")));
+        // The answer that was late can still come in.
+        self.dirty |= self.failed.is_some();
+        batch
     }
 
     /// Up to the next place where some are missing, if there is one.

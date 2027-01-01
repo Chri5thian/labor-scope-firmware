@@ -248,7 +248,11 @@ pub fn run() -> io::Result<()> {
         Command::Set { changes } => {
             let changes = changes.concat();
             let settings = connection.open()?.change(&changes)?;
-            for (setting, wanted) in changes {
+            for (i, &(setting, wanted)) in changes.iter().enumerate() {
+                // As in `range=1V range2=2V`: only the last change of a setting counts.
+                if changes[i + 1..].iter().any(|(later, _)| *later == setting) {
+                    continue;
+                }
                 let (name, now) = (settings::name(setting), settings.get(setting));
                 let now_text = settings::text(setting, now);
                 writeln!(anstream::stdout(), "{FAINT}{name}={FAINT:#}{now_text}")?;

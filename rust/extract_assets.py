@@ -5,7 +5,8 @@ The files are Erica Synths' artwork: keep them private.
 """
 import hashlib, pathlib, struct, sys
 
-SHA256 = "19bba2ae88ceb719a4cd53478ad8699671a96c944d9262236d5bb2d34f8cf9a0"
+# Of everything that is used here. The rest differs per Scope, such as the calibration.
+SHA256 = "f41c713bc48e8f27c2c40223edda1ba57d07f08fe2b9f17eb9fedf077a650c0b"
 FILES = {  # name: (flash address, size)
     "font_digits.bin": (0x1001B778, 12 * 60),
     "font_tiny.bin": (0x10035930, 60 * 3),
@@ -20,19 +21,20 @@ FILES = {  # name: (flash address, size)
     "part_resistor.bin": (0x10024638, 90 * 116),
     "part_chip.bin": (0x10026F0C, 90 * 305),
 }
+TITLE_GLYPHS = (0x1001BA60, 8 * 64)
 
 source, target = sys.argv[1:]
 flash = pathlib.Path(source).read_bytes()
-if hashlib.sha256(flash).hexdigest() != SHA256:
-    sys.exit("This is not the known v1.0 backup, so the addresses may be wrong.")
+used = [flash[start - 0x10000000 :][:size] for start, size in [*FILES.values(), TITLE_GLYPHS]]
+if hashlib.sha256(b"".join(used)).hexdigest() != SHA256:
+    sys.exit("This is not a backup of firmware v1.0, so the addresses may be wrong.")
 target = pathlib.Path(target)
 target.mkdir(exist_ok=True)
-for name, (address, size) in FILES.items():
-    start = address - 0x10000000
-    (target / name).write_bytes(flash[start : start + size])
+for name, part in zip(FILES, used):
+    (target / name).write_bytes(part)
 
 # Glyph table of the title font: (offset, width) per letter, packed without gaps.
-table = [struct.unpack_from("<IHH", flash, 0x1BA60 + 8 * i) for i in range(64)]
+table = list(struct.iter_unpack("<IHH", used[-1]))
 offset = 0
 for start, width, _ in table:
     assert start == offset, "the title font is not packed as expected"

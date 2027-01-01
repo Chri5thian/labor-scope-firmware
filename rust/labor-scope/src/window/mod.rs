@@ -1477,10 +1477,26 @@ fn new_file(folder: &Path, kind: &str, extension: &str) -> io::Result<PathBuf> {
 }
 
 /// Opens the window and waits until it is closed. Files go to `folder`.
+/// Without a terminal, as after a double click, Windows opens one just for this program. It would stay
+/// behind the window, and end the program when it closes.
+#[cfg(windows)]
+fn leave_own_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut users = [0; 2];
+    // SAFETY: the list has room for as many as it says. Nothing here keeps a handle of the console.
+    unsafe {
+        if GetConsoleProcessList(users.as_mut_ptr(), users.len() as u32) == 1 {
+            FreeConsole();
+        }
+    }
+}
+
 pub fn run(connection: Connection, setup: Setup, folder: Option<PathBuf>) -> io::Result<()> {
     let folder = folder
         .or_else(|| Some(dirs::document_dir()?.join("Labor Scope")))
         .ok_or_else(|| io::Error::other("No Documents folder found. Use --folder."))?;
+    #[cfg(windows)]
+    leave_own_console();
     let failed = Rc::new(RefCell::new(None));
     let failure = failed.clone();
     gpui_platform::application().run(move |cx: &mut App| {
