@@ -42,6 +42,11 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
+With version 2 of the firmware you also get every sample, 48048 a second, for your own signal processing. `meters` calculates
+spectrum, note, mean, RMS and Lissajous figure from them.
+[The Rust packages](https://github.com/Chri5thian/labor-scope-firmware/blob/main/docs/rust.md) explains all of this, with a
+filter as an example.
+
 There are more programs to start from in
 [examples](https://github.com/Chri5thian/labor-scope-firmware/tree/main/rust/labor-scope/examples), and
 [docs.rs](https://docs.rs/labor-scope) has all functions.

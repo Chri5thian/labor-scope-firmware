@@ -19,11 +19,12 @@ the original firmware, and without a Scope, with made-up signals.
 | Command line | One task at a time, also in scripts | Any for pictures. The rest: version 2 | [docs/command-line.md](docs/command-line.md) |
 | MCP server | Lets an AI assistant measure with the Scope and help with the Labor | Any for pictures. The rest: version 2 | [docs/assistants.md](docs/assistants.md) to connect it, [docs/mcp.md](docs/mcp.md) for what it can do |
 | Python library | Your own measurements in Python | Any for pictures. The rest: version 2 | [docs/python.md](docs/python.md) |
+| Rust packages | Your own measurements and signal processing in Rust | Any for pictures. The rest: version 2 | [docs/rust.md](docs/rust.md) |
 | Firmware version 2 | Lets the computer show and control all screens, and get every sample | It replaces the original | [On the Scope](#on-the-scope) |
 | Firmware version 1 | Stays close to the original | It replaces the original | [Two lines of firmware](#two-lines-of-firmware) |
 
 The first four are one program, `labor-scope`, for Windows, Linux and macOS. The Python library is a
-package of its own: [install it here](docs/install.md#python).
+package of its own: [install it here](docs/install.md#python). So are the [Rust packages](docs/rust.md#install).
 
 Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md).
 

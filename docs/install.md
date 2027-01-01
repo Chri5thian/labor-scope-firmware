@@ -1,7 +1,8 @@
 # Install the program
 
 This installs the computer program: the window, the terminal view, the command line and the MCP server. It
-changes nothing on the Scope. The Python library is not in it: see [Python](#python).
+changes nothing on the Scope. The Python library is not in it: see [Python](#python). For
+your own program in Rust, see [the Rust packages](rust.md#install).
 
 **There is no published release yet.** Until there is one, the links and the one-line commands below do not
 work: take the same files from the [pipeline](#before-there-is-a-release), or
