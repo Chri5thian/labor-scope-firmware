@@ -1,6 +1,8 @@
 //! The live view in the terminal. A thread of its own reads the Scope, so that a slow terminal
 //! never costs a recording any samples.
 
+mod screens;
+
 use std::{
     io::{self, IsTerminal},
     path::{Path, PathBuf},
@@ -29,8 +31,9 @@ use ratatui::{
 use crate::{
     cli::{Connection, hertz, missing, volts},
     link::Source,
+    meters::Meters,
     record::Tape,
-    settings::{self, Setting, Settings},
+    settings::{self, STATES, Screen, Setting, Settings},
     timeline::Timeline,
     trace::{CHANNELS, COLUMNS, Measured, RANGES, SAMPLE_RATE, Setup, Trace, WIDTHS},
 };
@@ -45,27 +48,134 @@ const ORANGE: Color = Color::from_u32(0xff9d2e);
 const RED: Color = Color::from_u32(0xff5a48);
 const COLORS: [Color; CHANNELS] = [Color::from_u32(0xffffff), ORANGE, RED];
 
-/// The settings in the order of the panel.
-const GROUPS: [(&str, &[Setting]); 6] = [
-    ("Scope", &[Setting::Run, Setting::Time, Setting::Width]),
-    (
-        "Trigger",
-        &[Setting::Mode, Setting::Edge, Setting::Level, Setting::Source, Setting::Position],
-    ),
-    ("Channel 1", &[Setting::Range(0), Setting::Offset(0), Setting::Coupling(0)]),
-    ("Channel 2", &[Setting::Range(1), Setting::Offset(1), Setting::Coupling(1)]),
-    ("Channel 3", &[Setting::Range(2), Setting::Offset(2), Setting::Coupling(2)]),
-    (
-        "Screen",
-        &[Setting::Channel, Setting::Show, Setting::Scroll, Setting::Grid, Setting::Measure],
-    ),
+/// The screens in the order of their tabs, which is that of the Scope's menu.
+const TABS: [(Screen, &str); 7] = [
+    (Screen::Scope, "Scope"),
+    (Screen::Lissajous, "Lissajous"),
+    (Screen::Spectrum, "Spectrum"),
+    (Screen::Voltmeter, "Voltmeter"),
+    (Screen::Tuner, "Tuner"),
+    (Screen::State, "State"),
+    (Screen::Settings, "Settings"),
 ];
 
+/// The place of a screen in [`TABS`].
+fn tab(screen: Screen) -> usize {
+    TABS.iter().position(|(one, _)| *one == screen).unwrap_or(0)
+}
+
+type Groups = &'static [(&'static str, &'static [Setting])];
+
+const COUPLING: (&str, &[Setting]) =
+    ("Coupling", &[Setting::Coupling(0), Setting::Coupling(1), Setting::Coupling(2)]);
+
+/// The settings of a screen in the order of the panel.
+fn groups(screen: Screen) -> Groups {
+    match screen {
+        Screen::Lissajous => &[
+            (
+                "Lissajous",
+                &[
+                    Setting::LissajousRun,
+                    Setting::LissajousTime,
+                    Setting::LissajousAxes,
+                    Setting::LissajousDraw,
+                    Setting::LissajousGrid,
+                    Setting::LissajousChannel,
+                ],
+            ),
+            (
+                "Channel 1",
+                &[Setting::LissajousRange(0), Setting::LissajousOffset(0), Setting::Coupling(0)],
+            ),
+            (
+                "Channel 2",
+                &[Setting::LissajousRange(1), Setting::LissajousOffset(1), Setting::Coupling(1)],
+            ),
+            (
+                "Channel 3",
+                &[Setting::LissajousRange(2), Setting::LissajousOffset(2), Setting::Coupling(2)],
+            ),
+        ],
+        Screen::Spectrum => &[
+            (
+                "Spectrum",
+                &[
+                    Setting::SpectrumRun,
+                    Setting::SpectrumChannel,
+                    Setting::SpectrumBlock,
+                    Setting::SpectrumCursor,
+                    Setting::SpectrumGrid,
+                ],
+            ),
+            ("Height", &[Setting::SpectrumScale, Setting::SpectrumTop]),
+            ("Frequency", &[Setting::SpectrumFrequency, Setting::SpectrumMax]),
+            COUPLING,
+        ],
+        Screen::Voltmeter => &[("Voltmeter", &[Setting::VoltmeterChannel, Setting::VoltmeterMode])],
+        Screen::Tuner => &[("Tuner", &[Setting::TunerChannel]), COUPLING],
+        Screen::Settings => &[(
+            "Settings",
+            &[
+                Setting::Brightness,
+                Setting::Dim,
+                Setting::ScreenSaver,
+                Setting::FineTime,
+                Setting::NoTrigger,
+            ],
+        )],
+        Screen::State => &[],
+        _ => &[
+            ("Scope", &[Setting::Run, Setting::Time, Setting::Width]),
+            (
+                "Trigger",
+                &[Setting::Mode, Setting::Edge, Setting::Level, Setting::Source, Setting::Position],
+            ),
+            ("Channel 1", &[Setting::Range(0), Setting::Offset(0), Setting::Coupling(0)]),
+            ("Channel 2", &[Setting::Range(1), Setting::Offset(1), Setting::Coupling(1)]),
+            ("Channel 3", &[Setting::Range(2), Setting::Offset(2), Setting::Coupling(2)]),
+            (
+                "Screen",
+                &[
+                    Setting::Channel,
+                    Setting::Show,
+                    Setting::Scroll,
+                    Setting::Grid,
+                    Setting::Measure,
+                ],
+            ),
+        ],
+    }
+}
+
+/// What starts and stops a screen, if something does.
+fn run_of(screen: Screen) -> Option<Setting> {
+    match screen {
+        Screen::Scope => Some(Setting::Run),
+        Screen::Lissajous => Some(Setting::LissajousRun),
+        Screen::Spectrum => Some(Setting::SpectrumRun),
+        _ => None,
+    }
+}
+
+/// The name without its screen, as the tab has that already.
+fn short_name(setting: Setting) -> String {
+    let name = settings::name(setting);
+    let short = TABS.iter().find_map(|(_, screen)| {
+        name.strip_prefix(&screen.to_ascii_lowercase()).and_then(|rest| rest.strip_prefix('-'))
+    });
+    short.map(str::to_owned).unwrap_or(name)
+}
+
 const TIMES: [i16; 11] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
+/// The Scope has no others near these.
+const LISSAJOUS_TIMES: [i16; 10] = [10, 20, 52, 104, 208, 500, 1000, 2000, 4000, 8000];
 
 /// From this size on there is room for the panel, and for the table.
 const PANEL_FROM: u16 = 90;
 const TABLE_FROM: u16 = 18;
+/// And for the tabs.
+const TABS_FROM: u16 = 10;
 
 const RETRY: Duration = Duration::from_secs(1);
 /// How often to draw.
@@ -79,6 +189,10 @@ const LONGEST: usize = COLUMNS * 2000;
 struct State {
     trace: Option<Trace>,
     settings: Option<Settings>,
+    /// One of the [`TABS`]: what the Scope shows, or last did when that is its menu.
+    screen: Screen,
+    /// What the other measuring screens show, from the samples.
+    meters: Option<Meters>,
     /// Why there is no connection, if so.
     lost: Option<String>,
     demo: bool,
@@ -127,6 +241,8 @@ impl State {
         Self {
             trace: None,
             settings: None,
+            screen: Screen::Scope,
+            meters: None,
             lost: Some("Looking for the Labor Scope...".into()),
             demo: false,
             held: false,
@@ -137,7 +253,44 @@ impl State {
     }
 
     fn running(&self) -> bool {
-        self.settings.map_or(!self.held, |settings| settings.get(Setting::Run) != 0)
+        self.settings.map_or(!self.held, |settings| {
+            run_of(self.screen).is_none_or(|run| settings.get(run) != 0)
+        })
+    }
+
+    /// The settings of a Scope that has all screens.
+    fn complete(&self) -> Option<&Settings> {
+        self.settings.as_ref().filter(|settings| settings.is_complete())
+    }
+
+    /// Whether the screen needs samples instead of a picture.
+    fn watches(&self) -> bool {
+        use Screen::*;
+        matches!(self.screen, Lissajous | Spectrum | Voltmeter | Tuner)
+    }
+
+    /// Takes over the settings of the Scope, and the screen that it shows.
+    fn follow(&mut self, settings: Option<Settings>) {
+        self.settings = settings;
+        let screen = match self.complete() {
+            Some(settings) => {
+                let number = settings.get(Setting::Screen);
+                // Its menu, calibration and screen saver are not here, so then all stays.
+                TABS.iter().map(|(screen, _)| *screen).find(|screen| *screen as i16 == number)
+            }
+            None => Some(Screen::Scope),
+        };
+        if let Some(screen) = screen.filter(|screen| *screen != self.screen) {
+            self.screen = screen;
+            self.changed = Instant::now();
+            // As the Scope does when it opens that.
+            if let (Screen::Voltmeter, Some(meters)) = (screen, &mut self.meters) {
+                meters.reset_voltmeter();
+            }
+        }
+        if let (Some(settings), Some(meters)) = (&self.settings, &mut self.meters) {
+            meters.set(settings);
+        }
     }
 
     /// Why there is no new picture, if so.
@@ -146,7 +299,7 @@ impl State {
         let picture = Duration::from_secs_f64(setup.width as f64 * setup.seconds_per_column());
         let late = self.changed.elapsed() > picture * 2 + RETRY * 3;
         self.lost.as_deref().or_else(|| {
-            (late && self.running() && self.recording.is_none()).then_some(
+            (late && self.screen == Screen::Scope && self.running() && self.recording.is_none()).then_some(
                 "No new picture. Is the Scope screen open on the Labor Scope, is it running, and \
                  does the signal reach the level of the trigger?",
             )
@@ -159,6 +312,12 @@ impl State {
 enum Order {
     /// One step up or down.
     Step(Setting, bool),
+    Set(Setting, i16),
+    /// A state, from 0.
+    Load(u8),
+    Save(u8),
+    /// Starts the lowest and highest value of the voltmeter again.
+    Reset,
     /// Starts or stops a recording.
     Record,
 }
@@ -190,14 +349,42 @@ fn stepped(settings: &Settings, setting: Setting, up: bool) -> i16 {
         Setting::Width => next(&WIDTHS.map(|width| width as i16)),
         Setting::Position => along(16, 0, width),
         Setting::Scroll => along(16, (128 - width) / 2, (width - 128) / 2),
-        Setting::Level | Setting::Offset(_) => along(100, -20_000, 20_000),
+        Setting::Level | Setting::Offset(_) | Setting::LissajousOffset(_) => {
+            along(100, -20_000, 20_000)
+        }
         // The list starts with the largest.
-        Setting::Range(_) => (now + if up { -1 } else { 1 }).clamp(0, RANGES.len() as i16 - 1),
+        Setting::Range(_) | Setting::LissajousRange(_) => {
+            (now + if up { -1 } else { 1 }).clamp(0, RANGES.len() as i16 - 1)
+        }
         Setting::Run | Setting::Coupling(_) => around(2),
         Setting::Channel | Setting::Source | Setting::Mode | Setting::Edge => around(3),
-        Setting::Show | Setting::Grid => around(4),
+        Setting::Show | Setting::Grid | Setting::LissajousGrid => around(4),
         Setting::Measure => around(5),
-        _ => now,
+        Setting::Screen => {
+            let (first, count) = (TABS[0].0 as i16, TABS.len() as i16);
+            first + (now - first + if up { 1 } else { -1 }).rem_euclid(count)
+        }
+        Setting::LissajousTime => next(&LISSAJOUS_TIMES),
+        Setting::SpectrumMax => next(&[1500, 3000, 6000, 12_000, 24_000]),
+        Setting::SpectrumBlock => next(&[256, 512, 1024, 2048, 4096]),
+        Setting::SpectrumTop => along(1, 1, 10),
+        Setting::SpectrumCursor => along(1, 0, 127),
+        Setting::Brightness => along(10, 0, 100),
+        Setting::Dim | Setting::ScreenSaver => along(1, 0, 10),
+        Setting::NoTrigger => along(1, 0, 5),
+        Setting::LissajousRun
+        | Setting::LissajousDraw
+        | Setting::SpectrumRun
+        | Setting::SpectrumScale
+        | Setting::SpectrumFrequency
+        | Setting::SpectrumGrid
+        | Setting::VoltmeterMode
+        | Setting::FineTime => around(2),
+        Setting::LissajousChannel
+        | Setting::LissajousAxes
+        | Setting::SpectrumChannel
+        | Setting::VoltmeterChannel
+        | Setting::TunerChannel => around(3),
     }
 }
 
@@ -207,7 +394,9 @@ struct Reader<F> {
     folder: PathBuf,
     source: Option<Source>,
     tape: Option<(PathBuf, Tape)>,
-    /// When the settings were last read during a recording.
+    /// Whether the Scope sends samples only to look at. Never during a recording.
+    watching: bool,
+    /// When the settings were last read between samples.
     synced: Instant,
     state: Arc<Mutex<State>>,
 }
@@ -226,6 +415,9 @@ impl<F: FnMut() -> io::Result<Source>> Reader<F> {
                 wait = Duration::ZERO;
             };
             if closed {
+                if let (true, Some(source)) = (self.watching, &mut self.source) {
+                    source.stop_recording().ok();
+                }
                 return self.finish(None);
             }
             wait = match result.and_then(|()| self.step()) {
@@ -249,15 +441,50 @@ impl<F: FnMut() -> io::Result<Source>> Reader<F> {
         };
         match order {
             Order::Step(setting, up) => {
-                let now = source.settings()?;
+                let mut now = source.settings()?;
+                if let (Setting::Screen, Some(now)) = (setting, &mut now) {
+                    // From the tab that is open, also when the Scope shows its menu.
+                    now.set(setting, lock(&self.state).screen as i16);
+                }
                 let change = |now| source.change(&[(setting, stepped(&now, setting, up))]);
                 let now = now.map(change).transpose()?;
                 let mut state = lock(&self.state);
                 state.held ^= now.is_none() && setting == Setting::Run;
-                state.settings = now;
+                state.follow(now);
+            }
+            Order::Set(setting, value) => {
+                let now = source.change(&[(setting, value)])?;
+                lock(&self.state).follow(Some(now));
+            }
+            Order::Save(_) if self.tape.is_some() => {
+                let why = "End the recording first. The Scope misses samples while it saves.";
+                lock(&self.state).note = Some(why.into());
+            }
+            Order::Load(slot) | Order::Save(slot) => {
+                let (done, word) = match order {
+                    Order::Load(_) => (source.load_state(slot), "Loaded"),
+                    _ => (source.save_state(slot), "Saved"),
+                };
+                // If the Scope is gone, the next step finds out.
+                let mut state = lock(&self.state);
+                state.note = Some(done.map_or_else(
+                    |e| e.to_string(),
+                    |now| {
+                        state.follow(Some(now));
+                        format!("{word} state {}.", slot + 1)
+                    },
+                ));
+            }
+            Order::Reset => {
+                source.reset_voltmeter()?;
+                if let Some(meters) = &mut lock(&self.state).meters {
+                    meters.reset_voltmeter();
+                }
             }
             Order::Record if self.tape.is_some() => self.finish(None),
             Order::Record => {
+                // The recording starts anew, so it does not matter what was only looked at.
+                self.watching = false;
                 // Before the file, as in `record::tape`.
                 let started = match source.start_recording() {
                     Err(e) if e.kind() != io::ErrorKind::Unsupported => return Err(e),
@@ -279,28 +506,48 @@ impl<F: FnMut() -> io::Result<Source>> Reader<F> {
         Ok(())
     }
 
-    /// Reads a picture, or samples during a recording.
+    /// Reads a picture, or samples during a recording and for the screens that need them.
     fn step(&mut self) -> io::Result<()> {
         let source = match &mut self.source {
             Some(source) => source,
-            None => self.source.insert((self.open)()?),
-        };
-        let Some((_, tape)) = &mut self.tape else {
-            let (trace, settings) = (source.read()?, source.settings()?);
-            let mut state = lock(&self.state);
-            (state.lost, state.demo) = (None, matches!(source, Source::Demo(_)));
-            state.settings = settings;
-            if !state.held && state.trace.as_ref() != Some(&trace) {
-                (state.trace, state.changed) = (Some(trace), Instant::now());
+            None => {
+                let source = self.source.insert((self.open)()?);
+                // First, as it can be another Scope, which does not have the same screens.
+                let settings = source.settings()?;
+                self.watching = false;
+                let mut state = lock(&self.state);
+                state.demo = matches!(source, Source::Demo(_));
+                state.follow(settings);
+                source
             }
-            return Ok(());
         };
+        if self.tape.is_none() {
+            let watches = lock(&self.state).watches();
+            if watches && !self.watching {
+                source.start_watching()?;
+            } else if !watches && self.watching {
+                source.stop_recording()?;
+            }
+            self.watching = watches;
+            if !watches {
+                let (trace, settings) = (source.read()?, source.settings()?);
+                let mut state = lock(&self.state);
+                (state.lost, state.meters) = (None, None);
+                state.follow(settings);
+                if !state.held && state.trace.as_ref() != Some(&trace) {
+                    (state.trace, state.changed) = (Some(trace), Instant::now());
+                }
+                return Ok(());
+            }
+        }
         let mut batch = source.samples()?;
-        if let Err(e) = tape.add(&batch) {
+        if let Some((_, tape)) = &mut self.tape
+            && let Err(e) = tape.add(&batch)
+        {
             self.finish(Some(&e));
             return Ok(());
         }
-        let seconds = tape.done.seconds();
+        let seconds = self.tape.as_ref().map_or(0.0, |(_, tape)| tape.done.seconds());
         let settings = if self.synced.elapsed() > SYNC {
             self.synced = Instant::now();
             source.settings()?
@@ -309,7 +556,11 @@ impl<F: FnMut() -> io::Result<Source>> Reader<F> {
         };
         let mut state = lock(&self.state);
         let settings = settings.or(state.settings);
-        state.settings = settings;
+        state.lost = None;
+        state.follow(settings);
+        if let Some(settings) = &settings {
+            state.meters.get_or_insert_with(|| Meters::new(settings)).add(&batch.frames);
+        }
         if let Some(recording) = &mut state.recording {
             recording.seconds = seconds;
             // After a long sleep of the computer more can be missing than is ever shown.
@@ -378,8 +629,8 @@ impl Feed {
         let (orders, receive) = channel();
         let shared = state.clone();
         let work = move || {
-            let (source, tape, synced) = (None, None, Instant::now());
-            Reader { open, folder, source, tape, synced, state: shared }.work(receive)
+            let (source, tape, watching, synced) = (None, None, false, Instant::now());
+            Reader { open, folder, source, tape, watching, synced, state: shared }.work(receive)
         };
         let thread = thread::Builder::new().spawn(work)?;
         Ok(Self { state, orders: Some(orders), thread: Some(thread) })
@@ -406,8 +657,10 @@ struct View {
     /// What the user says about a Scope that does not say it itself.
     setup: Setup,
     shown: [bool; CHANNELS],
-    /// The chosen setting, counted in [`GROUPS`].
-    chosen: usize,
+    /// The chosen setting of each of the [`TABS`], counted in its [`groups`]. Or the chosen state.
+    chosen: [usize; TABS.len()],
+    /// The state to save over, if the answer is yes.
+    asks: Option<u8>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -420,17 +673,20 @@ enum Press {
 impl View {
     fn new(setup: Setup) -> Self {
         // The time is what one changes most.
-        Self { setup, shown: [true; CHANNELS], chosen: 1 }
+        Self { setup, shown: [true; CHANNELS], chosen: [1, 1, 1, 0, 0, 0, 0], asks: None }
     }
 
-    fn setting(&self) -> Setting {
-        let mut all = GROUPS.iter().flat_map(|(_, settings)| *settings);
-        *all.nth(self.chosen).unwrap_or(&Setting::Time)
+    fn setting(&self, screen: Screen) -> Option<Setting> {
+        let mut all = groups(screen).iter().flat_map(|(_, settings)| *settings);
+        all.nth(self.chosen[tab(screen)]).copied()
     }
 
-    /// Settings can only be changed if they are `known`.
-    fn press(&mut self, key: KeyEvent, known: bool) -> Press {
-        let count = Setting::ALL.len();
+    /// The state to save over, if that is the question now.
+    fn question(&self, screen: Screen) -> Option<u8> {
+        self.asks.filter(|_| screen == Screen::State)
+    }
+
+    fn press(&mut self, key: KeyEvent, state: &State) -> Press {
         if key.kind == KeyEventKind::Release {
             return Press::Nothing;
         }
@@ -439,16 +695,76 @@ impl View {
             let closes = matches!(key.code, KeyCode::Char('c' | 'C'));
             return if closes { Press::Close } else { Press::Nothing };
         }
+        let question = self.question(state.screen);
+        self.asks = None;
+        if let Some(slot) = question {
+            // Any other key is a no.
+            let yes = matches!(key.code, KeyCode::Char('y' | 'Y'));
+            return if yes { Press::Send(Order::Save(slot)) } else { Press::Nothing };
+        }
+        let step = |setting, up| Press::Send(Order::Step(setting, up));
         match key.code {
             KeyCode::Esc | KeyCode::Char('q' | 'Q') => return Press::Close,
-            KeyCode::Char(' ') => return Press::Send(Order::Step(Setting::Run, true)),
             KeyCode::Char('r' | 'R') => return Press::Send(Order::Record),
-            KeyCode::Char(lane @ '1'..='3') => self.shown[lane as usize - '1' as usize] ^= true,
-            KeyCode::Up if known => self.chosen = (self.chosen + count - 1) % count,
-            KeyCode::Down if known => self.chosen = (self.chosen + 1) % count,
-            KeyCode::Left | KeyCode::Right if known => {
-                return Press::Send(Order::Step(self.setting(), key.code == KeyCode::Right));
+            KeyCode::Char(' ') => {
+                return run_of(state.screen).map_or(Press::Nothing, |run| step(run, true));
             }
+            _ => {}
+        }
+        if let Some(settings) = state.complete() {
+            match key.code {
+                KeyCode::Tab | KeyCode::BackTab => {
+                    return step(Setting::Screen, key.code == KeyCode::Tab);
+                }
+                KeyCode::F(number @ 1..=7) => {
+                    let (screen, _) = TABS[number as usize - 1];
+                    return Press::Send(Order::Set(Setting::Screen, screen as i16));
+                }
+                KeyCode::Char('x' | 'X') if state.screen == Screen::Voltmeter => {
+                    return Press::Send(Order::Reset);
+                }
+                KeyCode::Char(channel @ '1'..='3') if state.screen == Screen::Tuner => {
+                    let channel = channel as i16 - '1' as i16;
+                    return Press::Send(Order::Set(Setting::TunerChannel, channel));
+                }
+                _ if state.screen == Screen::State => return self.press_state(key, settings),
+                _ => {}
+            }
+        }
+        if let KeyCode::Char(lane @ '1'..='3') = key.code {
+            self.shown[lane as usize - '1' as usize] ^= true;
+        }
+        if let (Some(_), Some(setting)) = (&state.settings, self.setting(state.screen)) {
+            let count: usize =
+                groups(state.screen).iter().map(|(_, settings)| settings.len()).sum();
+            let chosen = &mut self.chosen[tab(state.screen)];
+            match key.code {
+                KeyCode::Up => *chosen = (*chosen + count - 1) % count,
+                KeyCode::Down => *chosen = (*chosen + 1) % count,
+                KeyCode::Left | KeyCode::Right => {
+                    return step(setting, key.code == KeyCode::Right);
+                }
+                _ => {}
+            }
+        }
+        Press::Nothing
+    }
+
+    /// The states are in rows of four.
+    fn press_state(&mut self, key: KeyEvent, settings: &Settings) -> Press {
+        let (slot, count) = (&mut self.chosen[tab(Screen::State)], STATES as usize);
+        match key.code {
+            KeyCode::Left => *slot = (*slot + count - 1) % count,
+            KeyCode::Right => *slot = (*slot + 1) % count,
+            KeyCode::Up | KeyCode::Down => *slot = (*slot + count / 2) % count,
+            KeyCode::Char(number @ '1'..='8') => *slot = number as usize - '1' as usize,
+            KeyCode::Enter | KeyCode::Char('l' | 'L') => {
+                return Press::Send(Order::Load(*slot as u8));
+            }
+            KeyCode::Char('s' | 'S') if settings.device.states >> *slot & 1 == 1 => {
+                self.asks = Some(*slot as u8);
+            }
+            KeyCode::Char('s' | 'S') => return Press::Send(Order::Save(*slot as u8)),
             _ => {}
         }
         Press::Nothing
@@ -479,7 +795,7 @@ pub fn run(connection: Connection, setup: Setup, folder: PathBuf) -> io::Result<
                 wait = Duration::ZERO;
                 let Event::Key(key) = event::read()? else { continue };
                 let mut state = lock(&state);
-                let pressed = view.press(key, state.settings.is_some());
+                let pressed = view.press(key, &state);
                 if key.kind != KeyEventKind::Release {
                     state.note = None;
                 }
@@ -591,31 +907,46 @@ fn start(timeline: &Timeline, settings: &Settings, setup: &Setup) -> usize {
 fn draw(frame: &mut Frame, state: &State, view: &View) {
     let area = frame.area();
     frame.render_widget(Block::new().style(Style::new().fg(TEXT).bg(BACK)), area);
-    let signals = Signals::new(state, view);
-    let setup = signals.as_ref().map_or(view.setup, |signals| signals.setup);
-    let with_panel = area.width >= PANEL_FROM && state.settings.is_some();
-    let [head, middle, foot] =
-        Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)])
-            .areas(area);
+    let (screen, complete) = (state.screen, state.complete());
+    let tabs = (complete.is_some() && area.height >= TABS_FROM) as u16;
+    let [head, tabs, middle, foot] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(tabs),
+        Constraint::Fill(1),
+        Constraint::Length(1),
+    ])
+    .areas(area);
     draw_head(frame, head, state);
-    draw_keys(frame, foot, state);
+    draw_tabs(frame, tabs, screen);
+    draw_keys(frame, foot, state, view);
 
-    let panel = if with_panel { 30 } else { 0 };
-    let [left, right] =
-        Layout::horizontal([Constraint::Fill(1), Constraint::Length(panel)]).areas(middle);
+    // The list of the settings screen is its panel.
+    let has_panel = !matches!(screen, Screen::State | Screen::Settings);
+    let with_panel = area.width >= PANEL_FROM && state.settings.is_some() && has_panel;
+    let [left, right] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(if with_panel { 30 } else { 0 }),
+    ])
+    .areas(middle);
     if let Some(settings) = &state.settings {
-        draw_panel(frame, right, settings, view);
+        draw_panel(frame, right, settings, screen, view);
     }
 
+    let signals = (screen == Screen::Scope).then(|| Signals::new(state, view)).flatten();
+    let setup = signals.as_ref().map_or(view.setup, |signals| signals.setup);
     let trouble = state.trouble(&setup);
-    let status = status(state, view, &setup, with_panel);
+    let status = status(state, view, &setup, with_panel || !has_panel);
     let room = left.width.saturating_sub(2);
-    let table = if area.height >= TABLE_FROM { 1 + CHANNELS as u16 } else { 0 };
-    let [banner, lanes, table, below] = Layout::vertical([
+    let has_table = matches!(screen, Screen::Scope | Screen::Spectrum | Screen::Tuner);
+    let table = if has_table && area.height >= TABLE_FROM { 1 + CHANNELS as u16 } else { 0 };
+    // The large digits need every row.
+    let empty = screen == Screen::Voltmeter && status.width() == 0;
+    let below = if empty { 0 } else { height(&status.to_string(), room) };
+    let [banner, body, table, below] = Layout::vertical([
         Constraint::Length(trouble.map_or(0, |text| height(text, room))),
         Constraint::Fill(1),
         Constraint::Length(table),
-        Constraint::Length(height(&status.to_string(), room)),
+        Constraint::Length(below),
     ])
     .areas(left);
     let wrapped = |line| Paragraph::new(line).wrap(Wrap { trim: true });
@@ -623,9 +954,21 @@ fn draw(frame: &mut Frame, state: &State, view: &View) {
         let line = Line::from(trouble).fg(ORANGE);
         frame.render_widget(wrapped(line), banner.inner(Margin::new(1, 0)));
     }
-    draw_lanes(frame, lanes, signals.as_ref(), state.settings.as_ref(), view);
-    draw_table(frame, table, signals.as_ref(), view);
     frame.render_widget(wrapped(status), below.inner(Margin::new(1, 0)));
+    let (Some(settings), true) = (complete, screen != Screen::Scope) else {
+        draw_lanes(frame, body, signals.as_ref(), state.settings.as_ref(), view);
+        draw_table(frame, table, signals.as_ref(), view);
+        return;
+    };
+    let meters = state.meters.as_ref();
+    match screen {
+        Screen::Lissajous => screens::lissajous(frame, body, settings, meters),
+        Screen::Spectrum => screens::spectrum(frame, body, table, settings, meters, view.shown),
+        Screen::Voltmeter => screens::voltmeter(frame, body, settings, meters, view.shown),
+        Screen::Tuner => screens::tuner(frame, body, table, settings, meters),
+        Screen::State => screens::states(frame, body, settings, view.chosen[tab(screen)]),
+        _ => screens::settings(frame, body, settings, view.setting(screen)),
+    }
 }
 
 /// The rows that a text takes, at most three.
@@ -656,6 +999,7 @@ fn draw_head(frame: &mut Frame, area: Rect, state: &State) {
             Line::from(format!("● REC {}:{:02} ", seconds / 60, seconds % 60)).fg(RED).bold()
         }
         None if state.lost.is_some() => Line::default(),
+        None if run_of(state.screen).is_none() => Line::default(),
         // Whether the original firmware runs is not known.
         None if state.settings.is_none() && !state.held => Line::from("Live ").fg(FAINT),
         None if state.held => Line::from("Held ").fg(ORANGE),
@@ -669,20 +1013,48 @@ fn draw_head(frame: &mut Frame, area: Rect, state: &State) {
     frame.render_widget(right, end);
 }
 
+fn draw_tabs(frame: &mut Frame, area: Rect, open: Screen) {
+    // With their keys if there is room.
+    let keys = area.width >= PANEL_FROM;
+    let (mut spans, mut before) = (Vec::new(), 0);
+    for (i, (screen, name)) in TABS.iter().enumerate() {
+        let (fg, bg) = if *screen == open { (ORANGE, BACK) } else { (FAINT, PANEL) };
+        let key = if keys { format!("  F{} ", i + 1) } else { " ".into() };
+        let end = if keys { "  " } else { " " };
+        let style = Style::new().fg(fg).bg(bg);
+        let name = Span::styled(*name, if *screen == open { style.bold() } else { style });
+        spans.extend([key.fg(FAINT).bg(bg), name, end.bg(bg)]);
+        if i <= tab(open) {
+            before = spans.iter().map(Span::width).sum();
+        }
+    }
+    // The open one is always in sight.
+    let hidden = (before as u16).saturating_sub(area.width);
+    let line = Line::from(spans);
+    frame.render_widget(Paragraph::new(line).bg(PANEL).scroll((0, hidden)), area);
+}
+
 /// One line about what is not in sight otherwise.
 fn status<'a>(state: &'a State, view: &View, setup: &Setup, with_panel: bool) -> Line<'a> {
+    if let Some(slot) = view.question(state.screen) {
+        let question = format!("State {} is in use. Save over it? ", slot + 1);
+        return Line::from(vec![
+            question.fg(ORANGE),
+            "y".bold(),
+            " yes, any other key no".fg(FAINT),
+        ]);
+    }
     if let Some(note) = &state.note {
         return Line::from(note.as_str());
     }
     match &state.settings {
         Some(_) if with_panel => Line::default(),
         // Without the panel the chosen setting is here.
-        Some(settings) => {
-            let setting = view.setting();
+        Some(settings) => view.setting(state.screen).map_or_else(Line::default, |setting| {
             let value = settings::text(setting, settings.get(setting));
-            let name = settings::name(setting);
+            let name = short_name(setting);
             Line::from(vec![name.fg(FAINT), "  ‹ ".fg(ORANGE), value.fg(TEXT), " ›".fg(ORANGE)])
-        }
+        }),
         None if state.trace.is_some() => {
             let Setup { time_ms, width, .. } = setup;
             Line::from(format!(
@@ -695,45 +1067,71 @@ fn status<'a>(state: &'a State, view: &View, setup: &Setup, with_panel: bool) ->
     }
 }
 
-fn draw_keys(frame: &mut Frame, area: Rect, state: &State) {
+fn draw_keys(frame: &mut Frame, area: Rect, state: &State, view: &View) {
     let space = match (state.settings.is_some(), state.running()) {
         (true, true) => "stop",
         (true, false) => "run",
         (false, true) => "hold",
         (false, false) => "live",
     };
-    let mut keys = vec![("space", space), ("1-3", "lanes")];
+    let mut keys = Vec::new();
+    if run_of(state.screen).is_some() {
+        keys.push(("space", space));
+    }
+    match state.screen {
+        Screen::Scope | Screen::Spectrum | Screen::Voltmeter => keys.push(("1-3", "lanes")),
+        Screen::Tuner => keys.push(("1-3", "channel")),
+        Screen::State => keys.extend([("↑↓←→", "choose"), ("enter", "load"), ("s", "save")]),
+        _ => {}
+    }
+    if state.screen == Screen::Voltmeter {
+        keys.push(("x", "reset"));
+    }
     if state.settings.is_some() {
-        keys.push(("↑↓←→", "settings"));
+        if view.setting(state.screen).is_some() {
+            keys.push(("↑↓←→", "settings"));
+        }
         keys.push(("r", if state.recording.is_some() { "end" } else { "record" }));
     }
-    keys.push(("q", "close"));
-    let spans = keys.into_iter().flat_map(|(key, what)| {
+    if state.complete().is_some() {
+        keys.push(("tab", "screens"));
+    }
+    let spans = |(key, what): (&'static str, &'static str)| {
         [" ".into(), key.fg(TEXT).bold(), " ".into(), what.fg(FAINT), " ".into()]
-    });
-    frame.render_widget(Line::from_iter(spans).style(Style::new().bg(PANEL)), area);
+    };
+    let close = ("q", "close");
+    let wide = |keys: &[_]| Line::from_iter(keys.iter().copied().flat_map(spans)).width();
+    // How to close it comes last, and the others make room for it.
+    while !keys.is_empty() && wide(&keys) + wide(&[close]) > area.width as usize {
+        keys.pop();
+    }
+    keys.push(close);
+    let line = Line::from_iter(keys.into_iter().flat_map(spans));
+    frame.render_widget(line.style(Style::new().bg(PANEL)), area);
 }
 
-fn draw_panel(frame: &mut Frame, area: Rect, settings: &Settings, view: &View) {
+fn draw_panel(frame: &mut Frame, area: Rect, settings: &Settings, screen: Screen, view: &View) {
     frame.render_widget(Block::new().style(Style::new().bg(PANEL)), area);
     let area = area.inner(Margin::new(1, 0));
     let width = area.width as usize;
     let (mut lines, mut at) = (Vec::new(), 0);
     // The blank lines go first when it is small.
-    let blanks = area.height as usize >= Setting::ALL.len() + 2 * GROUPS.len() - 1;
-    for (title, group) in GROUPS {
+    let groups = groups(screen);
+    let rows: usize = groups.iter().map(|(_, group)| group.len() + 2).sum();
+    let blanks = area.height as usize + 1 >= rows;
+    for (title, group) in groups {
         if blanks && !lines.is_empty() {
             lines.push(Line::default());
         }
         let color = match group[0] {
-            Setting::Range(ch) => COLORS[ch as usize],
+            Setting::Range(ch) | Setting::LissajousRange(ch) => COLORS[ch as usize],
             _ => TEXT,
         };
         lines.push(Line::from(format!(" {title}")).fg(color).bold());
-        for &setting in group {
+        for &setting in *group {
             let (name, value) =
-                (settings::name(setting), settings::text(setting, settings.get(setting)));
-            let chosen = setting == view.setting();
+                (short_name(setting), settings::text(setting, settings.get(setting)));
+            let chosen = Some(setting) == view.setting(screen);
             if chosen {
                 at = lines.len();
             }
@@ -808,9 +1206,8 @@ fn draw_lanes(
         };
         for (volts, y) in labels {
             let row = Rect { y: scale.y + y, height: 1, ..scale };
-            // Adding zero turns -0 into 0.
-            let volts = (volts * 100.0).round() / 100.0 + 0.0;
-            frame.render_widget(Line::from(format!("{volts}V ")).fg(FAINT).right_aligned(), row);
+            let label = format!("{}V ", rounded(volts));
+            frame.render_widget(Line::from(label).fg(FAINT).right_aligned(), row);
         }
         // A low lane has no room for all lines.
         let lines = if plot.height < 6 { 2 } else { 1 };
@@ -849,6 +1246,12 @@ fn draw_lanes(
     }
 }
 
+/// Up to two decimals, without zeros at the end.
+fn rounded(value: f64) -> f64 {
+    // Adding zero turns -0 into 0.
+    (value * 100.0).round() / 100.0 + 0.0
+}
+
 /// A round number of seconds between two lines, with room for its label.
 fn tick(length: f64, width: u16) -> f64 {
     let least = length * 12.0 / width.max(1) as f64;
@@ -863,8 +1266,7 @@ fn draw_ruler(frame: &mut Frame, area: Rect, length: f64, step: f64) {
     for i in 0.. {
         let seconds = i as f64 * step;
         let x = SCALE + (seconds / length * plot as f64) as u16;
-        // Up to two decimals, without zeros at the end.
-        let label = format!("{}{unit}", (seconds * scale * 100.0).round() / 100.0);
+        let label = format!("{}{unit}", rounded(seconds * scale));
         if seconds >= length || x + label.len() as u16 > area.width {
             break;
         }
@@ -1022,42 +1424,110 @@ mod tests {
         u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize
     }
 
-    #[test]
-    fn keys() {
-        let mut view = View::new(Setup::default());
-        let step = |setting, up| Press::Send(Order::Step(setting, up));
-        for code in [KeyCode::Char('q'), KeyCode::Char('Q'), KeyCode::Esc] {
-            assert_eq!(view.press(key(code), true), Press::Close);
-        }
-        let control = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        assert_eq!(view.press(control('c'), true), Press::Close);
-        assert_eq!(view.press(control('r'), true), Press::Nothing);
-        assert_eq!(view.press(key(KeyCode::Char('c')), true), Press::Nothing);
-        let released = KeyEvent { kind: KeyEventKind::Release, ..key(KeyCode::Char('q')) };
-        assert_eq!(view.press(released, true), Press::Nothing);
+    /// As the Demo starts, but on this screen.
+    fn known(screen: Screen) -> State {
+        let mut settings = Source::demo().settings().unwrap().unwrap();
+        settings.set(Setting::Screen, screen as i16);
+        let mut state = State::new();
+        state.follow(Some(settings));
+        state
+    }
 
-        assert_eq!(view.press(key(KeyCode::Char(' ')), true), step(Setting::Run, true));
-        assert_eq!(view.press(key(KeyCode::Char('r')), true), Press::Send(Order::Record));
-        assert_eq!(view.press(key(KeyCode::Right), true), step(Setting::Time, true));
-        view.press(key(KeyCode::Down), true);
-        assert_eq!(view.press(key(KeyCode::Left), true), step(Setting::Width, false));
-        for _ in 0..3 {
-            view.press(key(KeyCode::Up), true);
-        }
-        assert_eq!(view.setting(), Setting::Measure, "goes around");
-        assert_eq!(view.press(key(KeyCode::Left), false), Press::Nothing);
-        view.press(key(KeyCode::Down), false);
-        assert_eq!(view.setting(), Setting::Measure);
-
-        view.press(key(KeyCode::Char('2')), true);
-        assert_eq!(view.shown, [true, false, true]);
+    /// Opens a screen, and waits until the demo has shown enough for all of it.
+    fn open(feed: &Feed, screen: Screen) {
+        feed.send(Order::Set(Setting::Screen, screen as i16));
+        wait_for(feed, |state| {
+            let full = |meters: &Meters| meters.ready() && meters.note(0).is_some();
+            state.screen == screen && (!state.watches() || state.meters.as_ref().is_some_and(full))
+        });
     }
 
     #[test]
+    fn keys() {
+        let (mut view, state) = (View::new(Setup::default()), known(Screen::Scope));
+        let step = |setting, up| Press::Send(Order::Step(setting, up));
+        for code in [KeyCode::Char('q'), KeyCode::Char('Q'), KeyCode::Esc] {
+            assert_eq!(view.press(key(code), &state), Press::Close);
+        }
+        let control = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        assert_eq!(view.press(control('c'), &state), Press::Close);
+        assert_eq!(view.press(control('r'), &state), Press::Nothing);
+        assert_eq!(view.press(key(KeyCode::Char('c')), &state), Press::Nothing);
+        let released = KeyEvent { kind: KeyEventKind::Release, ..key(KeyCode::Char('q')) };
+        assert_eq!(view.press(released, &state), Press::Nothing);
+
+        assert_eq!(view.press(key(KeyCode::Char(' ')), &state), step(Setting::Run, true));
+        assert_eq!(view.press(key(KeyCode::Char('r')), &state), Press::Send(Order::Record));
+        assert_eq!(view.press(key(KeyCode::Right), &state), step(Setting::Time, true));
+        view.press(key(KeyCode::Down), &state);
+        assert_eq!(view.press(key(KeyCode::Left), &state), step(Setting::Width, false));
+        for _ in 0..3 {
+            view.press(key(KeyCode::Up), &state);
+        }
+        assert_eq!(view.setting(Screen::Scope), Some(Setting::Measure), "goes around");
+        view.press(key(KeyCode::Char('2')), &state);
+        assert_eq!(view.shown, [true, false, true]);
+
+        // The original firmware has no settings to choose and no other screens.
+        let unknown = State::new();
+        for code in [KeyCode::Left, KeyCode::Down, KeyCode::Tab, KeyCode::F(3)] {
+            assert_eq!(view.press(key(code), &unknown), Press::Nothing);
+        }
+        assert_eq!(view.setting(Screen::Scope), Some(Setting::Measure));
+    }
+
+    #[test]
+    fn keys_of_the_other_screens() {
+        let mut view = View::new(Setup::default());
+        let mut press = |code, screen| view.press(key(code), &known(screen));
+        let set = |setting, value| Press::Send(Order::Set(setting, value));
+        let step = |setting, up| Press::Send(Order::Step(setting, up));
+        assert_eq!(press(KeyCode::Tab, Screen::Scope), step(Setting::Screen, true));
+        assert_eq!(press(KeyCode::BackTab, Screen::State), step(Setting::Screen, false));
+        for (i, (screen, _)) in TABS.into_iter().enumerate() {
+            let code = KeyCode::F(i as u8 + 1);
+            assert_eq!(press(code, Screen::Tuner), set(Setting::Screen, screen as i16));
+        }
+        let space = KeyCode::Char(' ');
+        assert_eq!(press(space, Screen::Lissajous), step(Setting::LissajousRun, true));
+        assert_eq!(press(space, Screen::Spectrum), step(Setting::SpectrumRun, true));
+        assert_eq!(press(space, Screen::Tuner), Press::Nothing);
+        assert_eq!(press(KeyCode::Right, Screen::Spectrum), step(Setting::SpectrumChannel, true));
+        assert_eq!(press(KeyCode::Char('3'), Screen::Tuner), set(Setting::TunerChannel, 2));
+        assert_eq!(press(KeyCode::Char('x'), Screen::Voltmeter), Press::Send(Order::Reset));
+
+        // The states.
+        let send = |order| Press::Send(order);
+        assert_eq!(press(KeyCode::Char('x'), Screen::State), Press::Nothing);
+        assert_eq!(press(KeyCode::Char('l'), Screen::State), send(Order::Load(0)));
+        press(KeyCode::Left, Screen::State);
+        assert_eq!(press(KeyCode::Enter, Screen::State), send(Order::Load(7)));
+        press(KeyCode::Up, Screen::State);
+        assert_eq!(press(KeyCode::Char('s'), Screen::State), send(Order::Save(3)), "it is empty");
+        press(KeyCode::Char('2'), Screen::State);
+        let mut state = known(Screen::State);
+        state.settings.as_mut().unwrap().device.states = 0b10;
+        for (answer, then) in [('n', Press::Nothing), ('y', send(Order::Save(1)))] {
+            assert_eq!(view.press(key(KeyCode::Char('s')), &state), Press::Nothing);
+            let screen = text(&drawn(80, 24, &state, &view));
+            assert!(screen.contains("State 2 is in use. Save over it? y yes"), "{screen}");
+            assert_eq!(view.press(key(KeyCode::Char(answer)), &state), then);
+            assert!(!text(&drawn(80, 24, &state, &view)).contains("Save over it?"));
+        }
+        assert_eq!(view.press(key(KeyCode::Char('y')), &state), Press::Nothing, "only once");
+    }
+
+    /// Only the coupling of a channel is on more than one screen.
+    #[test]
     fn the_panel_has_every_setting_once() {
-        let all: Vec<_> = GROUPS.iter().flat_map(|(_, settings)| *settings).collect();
-        assert_eq!(all.len(), Setting::ALL.len());
-        assert!(Setting::ALL.iter().all(|setting| all.contains(&setting)));
+        let all = TABS.iter().flat_map(|(screen, _)| groups(*screen));
+        let mut all: Vec<_> = all.flat_map(|(_, settings)| settings.iter().copied()).collect();
+        all.push(Setting::Screen); // The tabs.
+        for setting in Setting::ALL {
+            let count = all.iter().filter(|one| **one == setting).count();
+            let several = matches!(setting, Setting::Coupling(_));
+            assert!(count == 1 || several && count > 1, "{setting:?} {count}");
+        }
     }
 
     #[test]
@@ -1083,6 +1553,19 @@ mod tests {
         check(Setting::Scroll, -192, -192, -176);
         check(Setting::Width, 128, 128, 256);
         check(Setting::Scroll, 0, 0, 0);
+        check(Setting::LissajousTime, 10, 10, 20);
+        check(Setting::LissajousRange(1), 3, 4, 2);
+        check(Setting::LissajousOffset(2), 50, 0, 100);
+        check(Setting::SpectrumMax, 6000, 3000, 12_000);
+        check(Setting::SpectrumBlock, 256, 256, 512);
+        check(Setting::SpectrumTop, 1, 1, 2);
+        check(Setting::SpectrumCursor, 127, 126, 127);
+        check(Setting::Brightness, 75, 70, 80);
+        check(Setting::NoTrigger, 5, 4, 5);
+        check(Setting::TunerChannel, 0, 2, 1);
+        // The first and the last tab are neighbours.
+        check(Setting::Screen, 2, 8, 3);
+        check(Setting::Screen, 8, 7, 2);
         // Wherever they start, all stay inside what the Scope takes.
         for setting in Setting::ALL {
             for up in [false, true] {
@@ -1131,6 +1614,119 @@ mod tests {
             assert!(buffer.content.iter().all(|cell| cell.bg != Color::Reset), "{text}");
         }
         drop(state);
+    }
+
+    #[test]
+    fn other_screens_draw_at_any_size() {
+        let feed = demo(folder("screens"));
+        let mut view = View::new(Setup::default());
+        for (screen, name) in TABS {
+            open(&feed, screen);
+            let mut state = lock(&feed.state);
+            let meters = state.meters.take();
+            // Also before the first samples, and with every way to draw.
+            for (meters, way) in [(None, 0), (meters, 1)] {
+                state.meters = meters;
+                let settings = state.settings.as_mut().unwrap();
+                for setting in Setting::ALL {
+                    use Setting::*;
+                    if matches!(
+                        setting,
+                        SpectrumScale | SpectrumFrequency | LissajousDraw | VoltmeterMode
+                    ) {
+                        settings.set(setting, way);
+                    }
+                }
+                settings.set(Setting::SpectrumCursor, 127 * way);
+                settings.device.states = 0b101;
+                for shown in [[true; 3], [false, true, false], [false; 3]] {
+                    view.shown = shown;
+                    for width in [0, 1, 2, 3, 9, 20, 33, 60, 80, 90, 120, 400] {
+                        for height in (0..30).chain([36, 150]) {
+                            drawn(width, height, &state, &view);
+                        }
+                    }
+                }
+            }
+            view.shown = [true; 3];
+            for (width, height) in [(40, 12), (80, 24), (120, 36)] {
+                let buffer = drawn(width, height, &state, &view);
+                let text = text(&buffer);
+                assert!(text.contains(name) && text.contains("q close"), "{text}");
+                assert!(buffer.content.iter().all(|cell| cell.bg != Color::Reset), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_other_screens_measure() {
+        let feed = demo(folder("measure"));
+        let view = View::new(Setup::default());
+        let shown = |screen| {
+            open(&feed, screen);
+            text(&drawn(120, 36, &lock(&feed.state), &view))
+        };
+        let spectrum = shown(Screen::Spectrum);
+        let near = [" 43", " 44"].iter().any(|hertz| spectrum.contains(hertz));
+        assert!(spectrum.contains("peak at") && near, "{spectrum}");
+        assert!(spectrum.contains("10V") && spectrum.contains("20kHz"), "{spectrum}");
+        let tuner = shown(Screen::Tuner);
+        assert!(tuner.contains("A4") && tuner.contains("in tune"), "{tuner}");
+        let voltmeter = shown(Screen::Voltmeter);
+        assert!(voltmeter.contains("max") && voltmeter.contains("-12V"), "{voltmeter}");
+        let lissajous = shown(Screen::Lissajous);
+        assert!(lissajous.contains("10V") && lissajous.contains("right"), "{lissajous}");
+        let settings = shown(Screen::Settings);
+        assert!(settings.contains("brightness") && settings.contains("V4"), "{settings}");
+        assert!(settings.contains("5.0"), "{settings}");
+        shown(Screen::Scope);
+        wait_for(&feed, |state| state.meters.is_none());
+    }
+
+    #[test]
+    fn follows_the_screen_of_the_scope() {
+        let mut state = known(Screen::Spectrum);
+        let mut settings = state.settings.unwrap();
+        for other in [Screen::Menu, Screen::Calibration, Screen::ScreenSaver] {
+            settings.set(Setting::Screen, other as i16);
+            state.follow(Some(settings));
+            assert_eq!(state.screen, Screen::Spectrum, "stays");
+        }
+        settings.set(Setting::Screen, Screen::Tuner as i16);
+        state.follow(Some(settings));
+        assert_eq!(state.screen, Screen::Tuner);
+        // An older version 5 only tells about its scope screen, and the original nothing at all.
+        settings.set(Setting::Screen, 0);
+        for older in [Some(settings), None] {
+            state.screen = Screen::Tuner;
+            state.follow(older);
+            assert_eq!(state.screen, Screen::Scope);
+            let screen = text(&drawn(120, 36, &state, &View::new(Setup::default())));
+            assert!(!screen.contains("Lissajous") && !screen.contains("tab screens"), "{screen}");
+        }
+
+        // From the menu, the next tab is the one next to what the view shows.
+        let feed = demo(folder("follows"));
+        open(&feed, Screen::Voltmeter);
+        feed.send(Order::Set(Setting::Screen, Screen::Menu as i16));
+        feed.send(Order::Step(Setting::Screen, true));
+        wait_for(&feed, |state| state.screen == Screen::Tuner);
+    }
+
+    #[test]
+    fn saves_and_loads_states() {
+        let feed = demo(folder("states"));
+        let note = |note: &str| wait_for(&feed, |state| state.note.as_deref() == Some(note));
+        feed.send(Order::Load(1));
+        note("State 2 of the Scope is empty.");
+        assert!(lock(&feed.state).lost.is_none(), "that is not a lost Scope");
+        feed.send(Order::Save(1));
+        note("Saved state 2.");
+        feed.send(Order::Step(Setting::Time, true));
+        feed.send(Order::Load(1));
+        note("Loaded state 2.");
+        let settings = lock(&feed.state).settings.unwrap();
+        assert_eq!((settings.device.states, settings.get(Setting::Time)), (0b10, 1));
     }
 
     #[test]
@@ -1186,6 +1782,35 @@ mod tests {
             assert_eq!(number(&bytes, 40), bytes.len() - 44, "{name}");
             assert!(bytes.len() > 44 + 12 * 48_048 / 20, "{name}");
         }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Other screens use the samples of the recording, and do not start them anew.
+    #[test]
+    fn records_through_all_screens() {
+        let folder = folder("through");
+        let feed = demo(folder.clone());
+        open(&feed, Screen::Tuner);
+        feed.send(Order::Record);
+        wait_for(&feed, |state| state.recording.is_some());
+        for (screen, _) in TABS {
+            open(&feed, screen);
+        }
+        feed.send(Order::Save(0));
+        wait_for(&feed, |state| state.note.as_ref().is_some_and(|n| n.contains("End the")));
+        open(&feed, Screen::Spectrum);
+        let seconds = lock(&feed.state).recording.as_ref().unwrap().seconds;
+        feed.send(Order::Record);
+        wait_for(&feed, |state| state.recording.is_none());
+        let bytes = std::fs::read(folder.join("recording 1.wav")).unwrap();
+        let volts = |i: usize| f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+        let first: Vec<_> = (44..bytes.len()).step_by(12).map(volts).collect();
+        assert!(first.len() as f64 >= seconds * 48_048.0 - 1.0);
+        // The sine has no jump anywhere.
+        assert!(first.windows(2).all(|pair| (pair[0] - pair[1]).abs() < 0.3));
+        // And the screen goes on after it.
+        let hertz = |state: &State| state.meters.as_ref().is_some_and(Meters::ready);
+        wait_for(&feed, hertz);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
