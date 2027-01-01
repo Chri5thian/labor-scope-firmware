@@ -291,7 +291,7 @@ fn walk(name: &str) {
         let mut s = Shared::default();
         let mut app = App {
             scope: Default::default(),
-            xy: Xy(LissajousView::new(), Box::default()),
+            xy: Xy(LissajousView { late: 8, ..LissajousView::new() }, Box::default()),
             voltmeter: Default::default(),
             tuner: Default::default(),
         };
@@ -362,7 +362,9 @@ fn walk(name: &str) {
 }
 
 fn lissajous(name: &str) {
-    replay(name, Screen::Lissajous, || Xy(LissajousView::new(), Box::default()));
+    replay(name, Screen::Lissajous, || {
+        Xy(LissajousView { late: 8, ..LissajousView::new() }, Box::default())
+    });
 }
 
 fn voltmeter(name: &str) {

@@ -759,6 +759,22 @@ fn a_single_shot_measures_only_itself() {
     assert!(shot(100) == shot(1948), "9.5 V on the voltmeter shows in Vmax");
 }
 
+/// A figure of a slow signal has one spot, not a second one of 250 ms ago.
+#[test]
+fn the_figure_has_no_points_of_before() {
+    let picture = |before: [u16; 3]| {
+        let mut d = Device::new(Disk::default());
+        d.open(Screen::Lissajous);
+        // All that it keeps, and then the 500 that it shows.
+        d.samples(12_000, before);
+        d.samples(500, [2048; 3]);
+        d.wait(3000);
+        d.app.canvas.pixels
+    };
+    // Next to the lines of the grid.
+    assert!(picture([1200, 1300, 1400]) == picture([2048; 3]));
+}
+
 /// What the Scope says about a held picture is about that one, also if a new one comes in before it
 /// can answer.
 #[test]

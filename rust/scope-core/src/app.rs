@@ -135,7 +135,7 @@ pub struct App {
     pub scope_waits: bool,
     scope_view: ScopeView,
     lissajous: Lissajous,
-    lissajous_view: LissajousView,
+    pub lissajous_view: LissajousView,
     spectrum: Spectrum,
     spectrum_view: SpectrumView,
     voltmeter: Voltmeter,

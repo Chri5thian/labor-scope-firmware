@@ -232,6 +232,7 @@ fn replay(name: &str) {
         let mut app = Box::new(App::new());
         app.settings_view.version = "v1.0";
         app.scope_waits = true;
+        app.lissajous_view.late = 8;
         app.start(&mut disk, board.max(0) as u8, start);
         // Fixed: the original keeps too few old columns when Scope Width grows after the start.
         app.scope.start();

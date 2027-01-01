@@ -208,6 +208,8 @@ New in version 2:
 - The Scope screen goes on while another screen is open, also for a single shot. The original waits, and
   then draws on next to the older part, so that the picture has parts of different moments. With AC coupling
   the Scope screen also no longer jumps after the voltmeter.
+- Lissajous, while it runs: only the newest points. The original also draws 8 places of its memory that can have
+  points of 250 ms ago, which shows as a second spot or a stray line with a slow signal.
 - It finds a request behind stray bytes of another program. The original then ignores every request until
   the cable is plugged in again.
 

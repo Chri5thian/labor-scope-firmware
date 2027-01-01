@@ -13,9 +13,6 @@ use crate::{
     text::Label,
 };
 
-/// While running, the drawing starts this many points late, so that new ones do not show.
-const MARGIN: usize = 8;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Item {
     Run,
@@ -55,11 +52,15 @@ pub struct LissajousView {
     pub grid: u8,
     /// Points shown, [`POINTS`] to [`LENGTH`].
     pub count: u16,
+    /// While running, the original starts and ends its drawing 8 points late, as new ones come in
+    /// while it draws. Here they wait, and the last 8 would be the oldest that it has: a second spot,
+    /// or a line to it. Only to compare with the recordings of the original.
+    pub late: usize,
 }
 
 impl LissajousView {
     pub const fn new() -> Self {
-        Self { channel: 0, axes: 0, lines: false, grid: 3, count: POINTS as u16 }
+        Self { channel: 0, axes: 0, lines: false, grid: 3, count: POINTS as u16, late: 0 }
     }
 
     /// When the screen opens.
@@ -199,7 +200,7 @@ impl LissajousView {
     fn trace(&self, c: &mut Canvas, engine: &Lissajous) {
         let [across, up] = PAIRS[self.axes as usize].1.map(|ch| &engine.points[ch as usize]);
         let pixels = |mv: i16| (mv as i32 * 48 / 10_000) as i16;
-        let margin = if engine.running { MARGIN } else { 0 };
+        let margin = if engine.running { self.late } else { 0 };
         let mut i = (LENGTH + engine.pos - self.count as usize + margin) % LENGTH;
         let mut last = None;
         for _ in 0..self.count {

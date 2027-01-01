@@ -1269,13 +1269,16 @@ impl Panel {
             _ => Vec::new(),
         };
         let second = run.is_some() || !keys.is_empty();
+        // This line goes from side to side.
         div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .px(px(18.))
-            .pt(px(6.))
+            .pt(px(10.))
             .pb(px(12.))
+            .border_t_1()
+            .border_color(rgb(EDGE))
             .child(record)
             .when(second, |s| s.child(div().flex().gap(px(8.)).children(run).children(keys)))
     }
