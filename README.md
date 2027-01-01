@@ -7,9 +7,11 @@ Erica Synths x Moritz Klein EDU DIY Labor. Unofficial and unfinished.
 
 This firmware on a [Labor Scope](https://www.ericasynths.lv/edu-diy-labor-scope-3236/), board v4.0.
 
-**It works on a real Scope (board v4.0), from RAM and from the flash.** The tag `exact-copy` is the version
-that does the same as the original, bugs included, but for the differences listed below. The version
-now is 4.01, and the Scope shows that under Settings.
+**This unofficial version is developed and tested on hardware version 4 (board v4.0, EDUSCP4).** It works
+there from RAM and from the flash. It has not been tried on older boards.
+
+The firmware version is now 1.01, and the Scope shows that under Settings. The original is 1.0. The tag
+`exact-copy` does the same as the original, bugs included, but for the differences listed below.
 
 - `rust/scope-core`: all behaviour, without hardware. Every screen and menu, the measurements, the
   settings, the files, and the program around them.
