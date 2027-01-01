@@ -32,7 +32,7 @@ own: it is the audio output of the Labor, so its height follows the volume there
     cd rust/labor-scope
     cargo run --release -- --demo                 # the window, with made-up signals
     cargo run --release                           # the window, with a connected Scope
-    cargo run --release -- watch                  # live in the terminal
+    cargo run --release -- watch                  # live in the terminal, with settings and recording
     cargo run --release -- measure --json         # one measurement
     cargo run --release -- record take.csv        # record until Ctrl+C
     cargo run --release -- mcp                    # MCP server, for AI assistants

@@ -12,18 +12,9 @@ use std::{
 
 use clap::{
     Args, Parser, Subcommand,
-    builder::styling::{AnsiColor, Styles},
+    builder::styling::{Ansi256Color, Style, Styles},
 };
 use indicatif::{ProgressBar, ProgressStyle};
-use ratatui::{
-    Frame,
-    crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
-    layout::{Constraint, Layout},
-    style::{Color, Stylize},
-    symbols::Marker,
-    text::Line,
-    widgets::{Axis, Block, Chart, Dataset, GraphType},
-};
 
 use crate::{
     link::{Source, find},
@@ -31,13 +22,25 @@ use crate::{
     record::{Recorded, Taped, clipped, record, save, tape},
     settings,
     trace::{CHANNELS, COLUMNS, Input, Measured, RANGES, Setup, Trace, WIDTHS},
+    tui,
 };
 
+// The colours of the live view, out of the 256 that every terminal has. All output goes through
+// `anstream`, which leaves them out of files and pipes.
+const ORANGE: Style = Ansi256Color(214).on_default();
+pub const RED: Style = Ansi256Color(203).on_default();
+const FAINT: Style = Ansi256Color(248).on_default();
+/// Channel 1 is as all other text, since white does not show in a light terminal.
+const COLORS: [Style; CHANNELS] = [Style::new(), ORANGE, RED];
+
 const STYLES: Styles = Styles::styled()
-    .header(AnsiColor::BrightCyan.on_default().bold())
-    .usage(AnsiColor::BrightCyan.on_default().bold())
-    .literal(AnsiColor::BrightGreen.on_default())
-    .placeholder(AnsiColor::BrightBlack.on_default());
+    .header(ORANGE.bold())
+    .usage(ORANGE.bold())
+    .literal(Style::new().bold())
+    .placeholder(FAINT)
+    .error(RED.bold())
+    .valid(ORANGE)
+    .invalid(RED);
 
 /// Shows and records the three channels of a Labor Scope.
 ///
@@ -64,7 +67,11 @@ enum Command {
         folder: Option<PathBuf>,
     },
     /// Show the channels live in the terminal
-    Watch,
+    Watch {
+        /// Where the key r saves recordings [default: the current folder]
+        #[arg(long)]
+        folder: Option<PathBuf>,
+    },
     /// List the connected Scopes
     List,
     /// Show the settings of the Scope
@@ -74,8 +81,9 @@ enum Command {
         json: bool,
     },
     /// Change settings of the Scope, such as: set time=5 range2=500mV
-    #[command(after_help = settings::HELP)]
+    #[command(after_help = names_and_values())]
     Set {
+        /// One or more of those below
         #[arg(required = true, value_name = "NAME=VALUE", value_parser = settings::parse)]
         changes: Vec<Change>,
     },
@@ -218,29 +226,14 @@ pub fn run() -> io::Result<()> {
     match command {
         #[cfg(feature = "window")]
         Command::Window { folder } => crate::window::run(connection, setup, folder),
-        Command::Watch => {
-            let mut source = connection.open()?;
-            ratatui::run(|terminal| {
-                loop {
-                    let trace = source.read()?;
-                    terminal.draw(|frame| draw(frame, &trace, &setup.fitted(&trace)))?;
-                    while event::poll(Duration::ZERO)? {
-                        if let Event::Key(key) = event::read()?
-                            && closes(key)
-                        {
-                            return Ok(());
-                        }
-                    }
-                }
-            })
-        }
+        Command::Watch { folder } => tui::run(connection, setup, folder.unwrap_or_default()),
         Command::List => {
             let found = find()?;
             for port in &found {
                 writeln!(io::stdout(), "{port}")?;
             }
             if found.is_empty() {
-                eprintln!("No Labor Scope found.");
+                anstream::eprintln!("{ORANGE}No Labor Scope found.{ORANGE:#}");
             }
             Ok(())
         }
@@ -258,10 +251,12 @@ pub fn run() -> io::Result<()> {
             for (setting, wanted) in changes {
                 let (name, now) = (settings::name(setting), settings.get(setting));
                 let now_text = settings::text(setting, now);
-                writeln!(io::stdout(), "{name}={now_text}")?;
+                writeln!(anstream::stdout(), "{FAINT}{name}={FAINT:#}{now_text}")?;
                 if now != wanted {
                     let wanted = settings::text(setting, wanted);
-                    eprintln!("{name}: the Scope cannot do {wanted} now, so it took {now_text}.");
+                    warning(&format!(
+                        "{name}: the Scope cannot do {wanted} now, so it took {now_text}."
+                    ));
                 }
             }
             Ok(())
@@ -290,11 +285,11 @@ pub fn run() -> io::Result<()> {
         }
         Command::Record { file, seconds, overwrite } => {
             let (bar, template) = match seconds {
-                Some(s) => (ProgressBar::new((s * 1000.0) as u64), "{bar:40.cyan/black} {msg}"),
-                None => (ProgressBar::no_length(), "{spinner:.cyan} {elapsed} {msg}, Ctrl+C stops"),
+                Some(s) => (ProgressBar::new((s * 1000.0) as u64), "{bar:40.203/238} {msg}"),
+                None => (ProgressBar::no_length(), "{spinner:.203} {elapsed} {msg}, Ctrl+C stops"),
             };
-            let bar =
-                bar.with_style(ProgressStyle::with_template(template).expect("a fixed template"));
+            let style = ProgressStyle::with_template(template).expect("a fixed template");
+            let bar = bar.with_style(style.progress_chars("━━").tick_chars("●●"));
             let length = seconds.map_or(Duration::MAX, Duration::from_secs_f64);
             let interrupted = interrupted();
             let mut source = connection.open()?;
@@ -308,7 +303,7 @@ pub fn run() -> io::Result<()> {
                 bar.finish_and_clear();
                 let done = done?;
                 eprintln!("Saved {:.1} seconds to {}", done.seconds(), file.display());
-                warn_gaps(done);
+                missing(done).iter().for_each(|text| warning(text));
                 return Ok(());
             }
             let progress = |so_far: Recorded| {
@@ -327,24 +322,42 @@ pub fn run() -> io::Result<()> {
     }
 }
 
-fn warn_gaps(Taped { lost, gaps, .. }: Taped) {
+/// What a recording does not have, in words.
+pub fn missing(Taped { lost, gaps, .. }: Taped) -> Vec<String> {
+    let mut missing = Vec::new();
     if lost > 0 {
-        eprintln!("{lost} samples are missing, as this computer was too busy to fetch them.");
+        missing.push(format!(
+            "{lost} samples are missing, as this computer was too busy to fetch them."
+        ));
     }
     if gaps > 0 {
-        eprintln!(
+        missing.push(format!(
             "The Scope missed samples in {gaps} places, as it does when it saves its settings or a \
              state. The time after that is a little too early."
-        );
+        ));
     }
+    missing
+}
+
+fn warning(text: &str) {
+    anstream::eprintln!("{ORANGE}{text}{ORANGE:#}");
+}
+
+/// [`settings::HELP`] with each setting on its own line.
+fn names_and_values() -> String {
+    let lines = |text: &str| text.replace(", ", "\n  ");
+    let (all, channel) = settings::HELP.split_once(", and ").unwrap_or((settings::HELP, ""));
+    let (how, channel) = channel.split_once(": ").unwrap_or(("", channel));
+    format!("Names and values:\n  {}\n\nAnd {how}:\n  {}", lines(all), lines(channel))
 }
 
 fn print_settings(settings: &settings::Settings, json: bool) -> io::Result<()> {
     if json {
         return writeln!(io::stdout(), "{}", serde_json::json!(settings::map(settings)));
     }
-    let mut out = io::stdout().lock();
-    settings::all(settings).try_for_each(|(name, value)| writeln!(out, "{name:<10} {value}"))
+    let mut out = anstream::stdout().lock();
+    settings::all(settings)
+        .try_for_each(|(name, value)| writeln!(out, "{FAINT}{name:<10}{FAINT:#} {value}"))
 }
 
 fn one(trace: &Trace, setup: &Setup) -> Recorded {
@@ -353,18 +366,18 @@ fn one(trace: &Trace, setup: &Setup) -> Recorded {
 
 fn warn(Recorded { pictures, torn, clipped }: Recorded) {
     if torn > 0 {
-        eprintln!(
+        warning(&format!(
             "{torn} of {pictures} changed while they were read, as the Scope can make them faster \
              than it sends them. The channels can be from different moments, and above Time 1 ms \
              or at Width x4 one channel can show parts of two pictures. For a clean one, stop the \
              Scope (Run: Stopped), and do not turn its other settings after that."
-        );
+        ));
     }
     if clipped > 0 {
-        eprintln!(
+        warning(&format!(
             "{clipped} of {pictures} have a signal that is larger than the Range allows, so it is \
              cut off. Choose a larger Range on the Scope."
-        );
+        ));
     }
 }
 
@@ -382,18 +395,7 @@ fn interrupted() -> Arc<AtomicBool> {
     flag
 }
 
-/// The terminal sends Ctrl+C as a key during the live view.
-fn closes(key: KeyEvent) -> bool {
-    let control = key.modifiers.contains(KeyModifiers::CONTROL);
-    key.kind == KeyEventKind::Press
-        && match key.code {
-            KeyCode::Esc | KeyCode::Char('q' | 'Q') => true,
-            KeyCode::Char('c' | 'C') => control,
-            _ => false,
-        }
-}
-
-fn hertz(frequency: Option<f64>) -> String {
+pub fn hertz(frequency: Option<f64>) -> String {
     frequency.map_or("-".into(), |f| format!("{f:.1} Hz"))
 }
 
@@ -411,70 +413,24 @@ pub fn volts(value: Option<f32>, clipped: bool, digits: usize) -> String {
 }
 
 fn print_table(channels: &[Measured]) -> io::Result<()> {
-    let mut out = io::stdout().lock();
+    let mut out = anstream::stdout().lock();
     writeln!(
         out,
-        "{:>7} {:>9} {:>9} {:>9} {:>9} {:>9} {:>11}",
+        "{FAINT}{:>7} {:>9} {:>9} {:>9} {:>9} {:>9} {:>11}{FAINT:#}",
         "Channel", "Min", "Max", "Mean", "P-P", "RMS", "Frequency"
     )?;
-    for (i, m) in channels.iter().enumerate() {
+    for ((i, m), color) in channels.iter().enumerate().zip(COLORS) {
         let [min, max, mean, peak, rms] =
             [Some(m.min), Some(m.max), m.mean, Some(m.peak_to_peak), m.rms]
                 .map(|v| volts(v, m.clipped, 3));
         let frequency = hertz(m.frequency);
         writeln!(
             out,
-            "{:>7} {min:>9} {max:>9} {mean:>9} {peak:>9} {rms:>9} {frequency:>11}",
+            "{color}{:>7} {min:>9} {max:>9} {mean:>9} {peak:>9} {rms:>9} {frequency:>11}{color:#}",
             i + 1
         )?;
     }
     Ok(())
-}
-
-/// The live view: one graph per channel, with its measurements in the title.
-fn draw(frame: &mut Frame, trace: &Trace, setup: &Setup) {
-    const COLORS: [Color; CHANNELS] = [Color::Yellow, Color::Cyan, Color::Magenta];
-    let rows: [_; CHANNELS + 1] = Layout::vertical([
-        Constraint::Fill(1),
-        Constraint::Fill(1),
-        Constraint::Fill(1),
-        Constraint::Length(1),
-    ])
-    .areas(frame.area());
-    let length = setup.width as f64 * setup.seconds_per_column() * 1000.0;
-    for (ch, color) in COLORS.into_iter().enumerate() {
-        let m = Measured::new(trace, ch, setup);
-        // Both ends of each column, so that dense signals show as a band.
-        let points: Vec<_> = trace
-            .volts(ch, setup)
-            .enumerate()
-            .flat_map(|(i, (low, high))| {
-                let ms = i as f64 * setup.seconds_per_column() * 1000.0;
-                [(ms, low as f64), (ms, high as f64)]
-            })
-            .collect();
-        let Input { range, offset } = setup.inputs[ch];
-        let edge = |grid_lines: f32| (grid_lines * range - offset * range / RANGES[0]) as f64;
-        let (bottom, top) = (edge(-2.0), edge(2.0));
-        let [min, max, rms] = [Some(m.min), Some(m.max), m.rms].map(|v| volts(v, m.clipped, 2));
-        let title = format!(" {}  {min} to {max}  RMS {rms}  {} ", ch + 1, hertz(m.frequency));
-        let line = Dataset::default()
-            .marker(Marker::Braille)
-            .graph_type(GraphType::Line)
-            .style(color)
-            .data(&points);
-        let volts = [bottom, (bottom + top) / 2.0, top].map(|v| format!("{v:.1} V"));
-        let chart = Chart::new(vec![line])
-            .block(Block::bordered().title(Line::from(title).fg(color)))
-            .x_axis(
-                Axis::default()
-                    .bounds([0.0, length])
-                    .labels(["0".to_owned(), format!("{length:.1} ms")]),
-            )
-            .y_axis(Axis::default().bounds([bottom, top]).labels(volts));
-        frame.render_widget(chart, rows[ch]);
-    }
-    frame.render_widget(Line::from(" q  close").dark_gray(), rows[CHANNELS]);
 }
 
 #[cfg(test)]
@@ -519,15 +475,6 @@ mod tests {
         ] {
             assert_eq!(parse(wrong), None, "{wrong:?}");
         }
-    }
-
-    #[test]
-    fn keys_that_close() {
-        let key = |code, modifiers| closes(KeyEvent::new(code, modifiers));
-        assert!(key(KeyCode::Char('q'), KeyModifiers::NONE));
-        assert!(key(KeyCode::Char('Q'), KeyModifiers::SHIFT));
-        assert!(key(KeyCode::Char('c'), KeyModifiers::CONTROL));
-        assert!(!key(KeyCode::Char('c'), KeyModifiers::NONE));
     }
 
     #[test]

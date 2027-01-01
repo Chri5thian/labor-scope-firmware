@@ -8,5 +8,6 @@ pub mod record;
 pub mod settings;
 pub mod timeline;
 pub mod trace;
+mod tui;
 #[cfg(feature = "window")]
 pub mod window;

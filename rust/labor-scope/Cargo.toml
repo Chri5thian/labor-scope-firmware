@@ -10,6 +10,7 @@ default = ["window"]
 window = ["dep:dirs", "dep:gpui", "dep:gpui_platform"]
 
 [dependencies]
+anstream = "1"
 clap = { version = "4.6", features = ["derive"] }
 dirs = { version = "6", optional = true }
 gpui = { version = "0.3", optional = true }

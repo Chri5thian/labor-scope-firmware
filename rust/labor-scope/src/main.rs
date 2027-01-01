@@ -6,7 +6,7 @@ fn main() -> ExitCode {
         // Whoever read the output has seen enough.
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            anstream::eprintln!("{0}{e}{0:#}", labor_scope::cli::RED);
             ExitCode::FAILURE
         }
     }
