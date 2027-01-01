@@ -3,7 +3,16 @@ name = "labor-scope"
 version = "2.0.0"
 edition = "2024"
 description = "Shows and records the channels of a Labor Scope on the computer"
-publish = false
+license = "MIT"
+repository = "https://github.com/Chri5thian/labor-scope-firmware"
+readme = "README.md"
+keywords = ["oscilloscope", "labor-scope", "eurorack", "synthesizer", "mcp"]
+categories = ["command-line-utilities", "hardware-support", "multimedia::audio"]
+rust-version = "1.95"
+
+[package.metadata.docs.rs]
+# The library is the same without the window, and that needs the libraries of a desktop.
+no-default-features = true
 
 [features]
 default = ["window"]
@@ -19,8 +28,8 @@ gpui_platform = { version = "0.3", optional = true, features = ["font-kit", "way
 indicatif = "0.18"
 ratatui = "0.30"
 rmcp = { version = "3", features = ["server", "transport-io", "macros"] }
-scope-meters = { path = "../scope-meters" }
-scope-protocol = { path = "../scope-protocol" }
+scope-meters = { package = "labor-scope-meters", version = "0.1", path = "../scope-meters" }
+scope-protocol = { package = "labor-scope-protocol", version = "0.1", path = "../scope-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serialport = { version = "4", default-features = false }

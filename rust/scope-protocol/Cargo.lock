@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "scope-protocol"
+name = "labor-scope-protocol"
 version = "0.1.0"

@@ -1,4 +1,4 @@
-use scope_protocol::{Device, PART, Picture, Request, Samples, Setting, Settings};
+use labor_scope_protocol::{Device, PART, Picture, Request, Samples, Setting, Settings};
 
 #[test]
 fn requests() {

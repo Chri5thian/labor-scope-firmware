@@ -3159,16 +3159,27 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "indicatif",
+ "labor-scope-meters",
+ "labor-scope-protocol",
  "ratatui",
  "rmcp",
- "scope-meters",
- "scope-protocol",
  "serde",
  "serde_json",
  "serialport",
  "tokio",
  "windows-sys 0.101.0",
 ]
+
+[[package]]
+name = "labor-scope-meters"
+version = "0.1.0"
+dependencies = [
+ "labor-scope-protocol",
+]
+
+[[package]]
+name = "labor-scope-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "lazy_static"
@@ -5188,17 +5199,6 @@ dependencies = [
  "serde_derive_internals",
  "syn 3.0.14",
 ]
-
-[[package]]
-name = "scope-meters"
-version = "0.1.0"
-dependencies = [
- "scope-protocol",
-]
-
-[[package]]
-name = "scope-protocol"
-version = "0.1.0"
 
 [[package]]
 name = "scoped-tls"

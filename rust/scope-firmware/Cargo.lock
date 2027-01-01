@@ -390,6 +390,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "labor-scope-meters"
+version = "0.1.0"
+dependencies = [
+ "labor-scope-protocol",
+]
+
+[[package]]
+name = "labor-scope-protocol"
+version = "0.1.0"
+
+[[package]]
 name = "lalrpop"
 version = "0.22.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -831,9 +842,9 @@ dependencies = [
 name = "scope-core"
 version = "0.1.0"
 dependencies = [
+ "labor-scope-meters",
+ "labor-scope-protocol",
  "littlefs-rust-core",
- "scope-meters",
- "scope-protocol",
 ]
 
 [[package]]
@@ -849,17 +860,6 @@ dependencies = [
  "scope-core",
  "usb-device",
 ]
-
-[[package]]
-name = "scope-meters"
-version = "0.1.0"
-dependencies = [
- "scope-protocol",
-]
-
-[[package]]
-name = "scope-protocol"
-version = "0.1.0"
 
 [[package]]
 name = "scopeguard"
