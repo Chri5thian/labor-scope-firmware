@@ -1,0 +1,36 @@
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[project]
+name = "labor-scope"
+dynamic = ["version", "description"]
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = ["numpy>=2"]
+
+[dependency-groups]
+dev = ["maturin>=1.17,<2", "pytest>=9", "ruff>=0.17"]
+
+[tool.maturin]
+module-name = "labor_scope"
+locked = true
+strip = true
+
+[tool.uv]
+# So that uv builds it again after a change in the Rust code.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.lock" },
+    { file = "labor_scope.pyi" },
+    { file = "src/**/*.rs" },
+    { file = "../labor-scope/src/*.rs" },
+    { file = "../scope-protocol/src/*.rs" },
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
