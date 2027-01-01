@@ -1973,6 +1973,17 @@ mod tests {
         wait_for(&feed, |state| state.recording.is_none());
         save("saved", 60, 20, &lock(&feed.state), &view);
         view.shown[1] = true;
+        open(&feed, Screen::Spectrum);
+        for (setting, value) in [
+            (Setting::SpectrumBlock, 4096),
+            (Setting::SpectrumScale, 1),
+            (Setting::SpectrumFrequency, 1),
+        ] {
+            feed.send(Order::Set(setting, value));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        lock(&feed.state).note = None;
+        save("spectrum", 120, 36, &lock(&feed.state), &view);
         let feed = Feed::start(|| Ok(original().1), to.clone()).unwrap();
         wait_for(&feed, |state| state.trace.is_some());
         save("original", 80, 24, &lock(&feed.state), &view);
