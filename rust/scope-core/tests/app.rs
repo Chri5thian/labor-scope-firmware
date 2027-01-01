@@ -648,3 +648,29 @@ fn records_nothing_without_memory() {
     assert_eq!((part.first, part.frames().len()), (0, 0));
     assert_eq!(d.recorded(Request::Samples).first, 100);
 }
+
+/// The original needs a restart after this, and shows later samples at the left until then.
+#[test]
+fn a_wider_screen_is_right_at_once() {
+    let mut d = Device::new(disk([("settings", START.into())]));
+    d.open(Screen::Scope);
+    d.change(Setting::Scroll, 0);
+    assert_eq!(d.change(Setting::Width, 512), 512);
+    d.change(Setting::Scroll, -192);
+    d.change(Setting::Mode, 1);
+    d.change(Setting::Level, -3000);
+    // Goes down 1499 steps and jumps back up, which is the trigger.
+    for i in 0..20_000 {
+        d.samples(1, [2048 + i % 1500; 3]);
+    }
+    let values = d.captured();
+    for (i, pair) in values[..512].windows(2).enumerate() {
+        let down = pair[0] - pair[1];
+        // The Scope puts the trigger between two columns, so the jump is in more than one.
+        let jump = (252..=256).contains(&i);
+        assert!((4..=5).contains(&down) || jump && down < 0, "column {i}: {pair:?}");
+    }
+    // A narrower one takes what is shown along.
+    d.change(Setting::Width, 256);
+    assert_eq!(d.settings(Request::Settings).get(Setting::Scroll), -64);
+}

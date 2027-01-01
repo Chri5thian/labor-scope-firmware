@@ -283,8 +283,8 @@ impl ScopeView {
             Setting::Source => scope.source = up_to(CHANNELS - 1),
             Setting::Position => scope.pretrigger = value.clamp(0, scope.width as i16),
             Setting::Scroll => {
-                let limit = (scope.width as i16 - SCREEN) / 2;
-                self.scroll = value.clamp(-limit, limit);
+                self.scroll = value;
+                self.follow_width(scope);
             }
             Setting::Grid => self.grid = up_to(GRIDS.len() - 1),
             Setting::Measure => self.measure = up_to(MEASUREMENTS.len() - 1),
@@ -294,6 +294,12 @@ impl ScopeView {
             Setting::Offset(ch) => scope.channels[ch as usize].range.offset_mv = mv,
             Setting::Coupling(ch) => ac[ch as usize] = value != 0,
         }
+    }
+
+    /// Keeps the shown part within the width.
+    pub fn follow_width(&mut self, scope: &Scope) {
+        let limit = (scope.width as i16 - SCREEN) / 2;
+        self.scroll = self.scroll.clamp(-limit, limit);
     }
 
     /// PWM compare values for the two LED pins: 0 is always low, 255 is high.
