@@ -117,7 +117,7 @@ every byte that it writes to the flash.
 - Samples wait in a queue for the main loop. The original handles each one in its interrupt.
 - It tries three times to read the files before it erases them all. The original tries once.
 - A factory reset also stops the sampling, and the settings file is opened twice to save it.
-- USB: a request that came in pieces or with extra bytes cannot block the port, a configuration
+- USB: a request that came in pieces cannot block the port, a configuration
   above 1 is refused, and a reply can wait behind the one before it.
 - The serial port takes more than 255 bytes in one pass of the main loop.
 - The code for a second flash chip is left out. The Scope has none.
