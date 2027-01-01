@@ -1,117 +1,147 @@
-//! The Scope's screen: white on black, with its dashed grid.
+//! The live picture, on the grid of the Scope.
 
-use gpui::{
-    Bounds, ContentMask, Hsla, PathBuilder, Pixels, Window, canvas, point, prelude::*, px, size,
+use gpui::{App, Bounds, ContentMask, Pixels, Window, canvas, point, prelude::*, px, size};
+
+use super::{
+    EDGE, FAINT, INPUTS, LINES, PRINT, channel_color,
+    parts::{color, line, trail, write},
+    range_text,
 };
-
-use super::channel_color;
 use crate::trace::{CHANNELS, RANGES, Setup, Trace};
 
-/// Columns between two dashed lines, as on the Scope: the Time setting. Dotted lines are
-/// halfway.
-const GRID: usize = 48;
+/// Columns between two lines, as on the Scope: the Time setting.
+const LINE: usize = 48;
+
+/// Where the trigger is.
+#[derive(Clone, Copy)]
+pub struct Trigger {
+    pub channel: usize,
+    pub volts: f32,
+    pub column: f32,
+}
 
 pub struct Screen {
     pub trace: Option<Trace>,
+    /// How the picture was made.
     pub setup: Setup,
     pub shown: [bool; CHANNELS],
     pub overlay: bool,
+    pub trigger: Option<Trigger>,
 }
 
 pub fn paint(screen: Screen) -> impl IntoElement {
-    canvas(|_, _, _| (), move |bounds, (), window, _| screen.paint(bounds, window)).size_full()
+    canvas(|_, _, _| (), move |bounds, (), window, cx| screen.paint(bounds, window, cx)).size_full()
 }
 
 impl Screen {
-    fn paint(&self, area: Bounds<Pixels>, window: &mut Window) {
+    fn paint(&self, area: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let channels: Vec<_> = (0..CHANNELS).filter(|ch| self.shown[*ch]).collect();
         let lanes = if self.overlay { 1 } else { channels.len().max(1) };
         let height = area.size.height / lanes as f32;
         let x_of = |column: f32| area.left() + area.size.width * (column / self.setup.width as f32);
 
         let middle = self.setup.width / 2;
-        for k in 0..=self.setup.width / GRID {
-            // Dashed lines from the middle outwards, where the Scope puts its trigger.
-            for (half, dash) in [(0, [px(6.), px(6.)]), (GRID / 2, [px(2.), px(10.)])] {
-                let away = k * GRID + half;
-                for column in [middle.checked_sub(away), Some(middle + away)].into_iter().flatten()
-                {
-                    if column < self.setup.width {
-                        let x = x_of(column as f32);
-                        let ends = [(x, area.top()), (x, area.bottom())];
-                        line(window, &ends, 1., Some(dash), gpui::white().opacity(0.26));
-                    }
-                }
+        for k in 0..=middle / LINE {
+            // From the middle outwards, where the Scope puts its trigger.
+            for column in [middle - k * LINE, middle + k * LINE] {
+                let x = x_of(column as f32);
+                let ink = if k == 0 { EDGE } else { LINES };
+                line(window, &[(x, area.top()), (x, area.bottom())], 1., color(ink));
             }
         }
         for lane in 0..lanes {
-            let zero = area.top() + height * (lane as f32 + 0.5);
-            for y in [zero - height / 4., zero, zero + height / 4.] {
-                let ends = [(area.left(), y), (area.right(), y)];
-                let dash = [px(6.), px(6.)];
-                line(window, &ends, 1., Some(dash), gpui::white().opacity(0.26));
-            }
-            if lane > 0 {
-                let y = area.top() + height * lane as f32;
-                let ends = [(area.left(), y), (area.right(), y)];
-                line(window, &ends, 1., None, gpui::white().opacity(0.4));
-            }
-        }
-
-        let Some(trace) = &self.trace else { return };
-        for (i, &channel) in channels.iter().enumerate() {
-            let lane = if self.overlay { 0 } else { i };
             let top = area.top() + height * lane as f32;
             let zero = top + height / 2.;
-            let input = self.setup.inputs[channel];
-            // The same place as on the Scope: the offset moves the trace.
-            let y_of = |volts: f32| {
-                let grid_lines = volts / input.range + input.offset / RANGES[0];
-                zero - height / 4. * grid_lines
-            };
-            let mut last = zero;
-            let points: Vec<_> = trace
-                .volts(channel, &self.setup)
-                .enumerate()
-                .flat_map(|(column, (low, high))| {
-                    let x = x_of(column as f32 + 0.5);
-                    let ends = [(x, y_of(low)), (x, y_of(high))];
-                    // One point where both are the same, otherwise first the one nearest to the last.
-                    let count = if ends[0].1 == ends[1].1 { 1 } else { 2 };
-                    let turned = (last - ends[1].1).abs() < (last - ends[0].1).abs();
-                    let ends = if turned { [ends[1], ends[0]] } else { ends };
-                    last = ends[1].1;
-                    ends.into_iter().take(count)
-                })
-                .collect();
-            let color = channel_color(channel);
-            // What is outside the screen does not show, as on the Scope.
-            let lane = Bounds::new(point(area.left(), top), size(area.size.width, height));
-            window.with_content_mask(Some(ContentMask { bounds: lane }), |window| {
-                line(window, &points, 5., None, color.opacity(0.16));
-                line(window, &points, 2., None, color);
+            for (y, ink) in [(zero - height / 4., LINES), (zero, EDGE), (zero + height / 4., LINES)]
+            {
+                line(window, &[(area.left(), y), (area.right(), y)], 1., color(ink));
+            }
+            if lane > 0 {
+                line(window, &[(area.left(), top), (area.right(), top)], 1., color(0x3a444d));
+            }
+        }
+
+        // The same place as on the Scope: the offset moves the trace.
+        let zero_of = |i: usize| {
+            let lane = if self.overlay { 0 } else { i };
+            area.top() + height * (lane as f32 + 0.5)
+        };
+        let y_of = |i: usize, volts: f32| {
+            let input = self.setup.inputs[channels[i]];
+            zero_of(i) - height / 4. * (volts / input.range + input.offset / RANGES[0])
+        };
+        if let Some(trace) = &self.trace {
+            for (i, &channel) in channels.iter().enumerate() {
+                let mut last = zero_of(i);
+                let points: Vec<_> = trace
+                    .volts(channel, &self.setup)
+                    .enumerate()
+                    .flat_map(|(column, (low, high))| {
+                        let x = x_of(column as f32 + 0.5);
+                        let ends = [(x, y_of(i, low)), (x, y_of(i, high))];
+                        // One point where both are the same, otherwise first the one nearest to
+                        // the last.
+                        let count = if ends[0].1 == ends[1].1 { 1 } else { 2 };
+                        let turned = (last - ends[1].1).abs() < (last - ends[0].1).abs();
+                        let ends = if turned { [ends[1], ends[0]] } else { ends };
+                        last = ends[1].1;
+                        ends.into_iter().take(count)
+                    })
+                    .collect();
+                let ink = channel_color(channel);
+                // What is outside the screen does not show, as on the Scope.
+                let lane = point(area.left(), zero_of(i) - height / 2.);
+                let bounds = Bounds::new(lane, size(area.size.width, height));
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    line(window, &points, 5., ink.opacity(0.12));
+                    line(window, &points, 1.75, ink);
+                });
+            }
+        }
+
+        if let Some(trigger) = self.trigger {
+            self.trigger(trigger, area, x_of(trigger.column), window, |volts| {
+                let lane = channels.iter().position(|ch| *ch == trigger.channel)?;
+                let (top, y) = (zero_of(lane) - height / 2., y_of(lane, volts));
+                (y > top && y < top + height).then_some(y)
             });
         }
-    }
-}
 
-fn line(
-    window: &mut Window,
-    points: &[(Pixels, Pixels)],
-    width: f32,
-    dash: Option<[Pixels; 2]>,
-    color: Hsla,
-) {
-    let mut path = PathBuilder::stroke(px(width));
-    if let Some(dash) = dash {
-        path = path.dash_array(&dash);
+        // What one square is.
+        for (i, &channel) in channels.iter().enumerate() {
+            let text = format!(
+                "{}   {}/div",
+                INPUTS[channel],
+                range_text(self.setup.inputs[channel].range)
+            );
+            let at = if self.overlay {
+                point(area.left() + px(12. + 126. * i as f32), area.top() + px(8.))
+            } else {
+                point(area.left() + px(12.), zero_of(i) - height / 2. + px(8.))
+            };
+            write(window, cx, text, at, 0., 12., channel_color(channel));
+        }
+        let at = point(area.right() - px(12.), area.bottom() - px(24.));
+        write(window, cx, format!("{} ms/div", self.setup.time_ms), at, 1., 12., color(FAINT));
     }
-    let Some((first, rest)) = points.split_first() else { return };
-    path.move_to(point(first.0, first.1));
-    for &(x, y) in rest {
-        path.line_to(point(x, y));
-    }
-    if let Ok(path) = path.build() {
-        window.paint_path(path, color);
+
+    /// A small mark at the edge for the level, and one at the top for the moment.
+    fn trigger(
+        &self,
+        trigger: Trigger,
+        area: Bounds<Pixels>,
+        x: Pixels,
+        window: &mut Window,
+        y_of: impl Fn(f32) -> Option<Pixels>,
+    ) {
+        let mark = [(-5., 0.), (5., 0.), (0., 7.)];
+        let moment = mark.map(|(across, down)| point(x + px(across), area.top() + px(down)));
+        trail(window, moment.into_iter().chain([moment[0]]), 1.5, color(PRINT));
+        if let Some(y) = y_of(trigger.volts) {
+            let ink = channel_color(trigger.channel);
+            let level = mark.map(|(across, down)| point(area.left() + px(down), y + px(across)));
+            trail(window, level.into_iter().chain([level[0]]), 1.5, ink);
+            line(window, &[(area.left() + px(7.), y), (area.right(), y)], 1., ink.opacity(0.28));
+        }
     }
 }

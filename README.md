@@ -58,6 +58,12 @@ own: it is the audio output of the Labor, so its height follows the volume there
 In the window: turn a knob by dragging, scrolling or with the arrow keys, click a jack to show or
 hide its channel. Keys: R record, S save the picture, H hold, O overlay, 1 to 3 channels.
 
+With firmware version 5 a knob or switch changes the Scope at once, and the other way round. R then
+records all channels without gaps, to a `.wav` file and to the screen, for at most 20 minutes. Look
+through it with the wheel (zoom), by dragging or with shift and the wheel (move), and with the keys
++, -, left, right and A (all). Shift and drag selects a part. The table then measures that part, and
+S saves it as `.wav`, or Shift+S as `.csv`. V switches between live and the recording.
+
 ## On the Scope
 
     cd rust/scope-firmware
