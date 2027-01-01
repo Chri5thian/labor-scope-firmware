@@ -1,0 +1,96 @@
+# Puts the three crates on crates.io when a release is published by hand. An upload there is for good, so a job without
+# any key first builds and compares everything. What is there already stays: the two small ones do not change with every
+# release.
+#
+# crates.io lets GitHub upload without a key, but only a crate that exists. So the first release uses a key from the
+# secret CARGO_REGISTRY_TOKEN in the environment "crates", which only tags that start with v may use. Take the secret
+# away after that and tell crates.io about this file: then GitHub asks for a key that lasts 30 minutes.
+name: crates
+
+on:
+  release:
+    # Not for a version that is only to try out.
+    types: [released]
+
+permissions: {}
+
+concurrency: crates
+
+jobs:
+  # This runs code of other packages, so it has no key and cannot ask for one.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Only ci.yml makes this file, after all its tests. It also compares the tag with the version.
+      - name: The release comes from ci.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+      # The window would need the libraries of a desktop; ci.yml has built it.
+      - name: Build what will be uploaded
+        working-directory: rust
+        run: |
+          protocol="patch.crates-io.labor-scope-protocol.path='$PWD/scope-protocol'"
+          meters="patch.crates-io.labor-scope-meters.path='$PWD/scope-meters'"
+          (cd scope-protocol && cargo package)
+          (cd scope-meters && cargo package --config "$protocol")
+          (cd labor-scope && cargo package --locked --no-default-features --config "$protocol" --config "$meters")
+      - name: What is there already is the same
+        working-directory: rust
+        run: |
+          for made in */target/package/labor-scope*.crate; do
+            file=$(basename "$made" .crate)
+            code=$(curl -sSL -o there.crate -w '%{http_code}' "https://static.crates.io/crates/${file%-*}/$file.crate")
+            case $code in
+              200) ;;
+              403 | 404) echo "$file is new."; continue ;;
+              *) echo "crates.io answers $code for $file."; exit 1 ;;
+            esac
+            mkdir -p there made
+            tar -xzf there.crate -C there
+            tar -xzf "$made" -C made
+            # Cargo writes these three itself. Cargo.toml.orig is ours.
+            diff -r -x Cargo.toml -x Cargo.lock -x .cargo_vcs_info.json "there/$file" "made/$file" ||
+              { echo "$file on crates.io is different. Raise the version."; exit 1; }
+            echo "$file is there already."
+          done
+
+  upload:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: crates
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      HAS_KEY: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Ask crates.io for a key
+        id: auth
+        if: env.HAS_KEY == 'false'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Upload
+        working-directory: rust
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          # Each one needs those before it. Cargo waits until they can be used. --no-verify: nothing is built here.
+          for folder in scope-protocol scope-meters labor-scope; do
+            name=$(sed -n 's/^name = "\(.*\)"$/\1/p' $folder/Cargo.toml | head -1)
+            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' $folder/Cargo.toml | head -1)
+            if curl -fsS "https://index.crates.io/la/bo/$name" | grep -F "\"vers\":\"$version\"" > /dev/null; then
+              echo "$name $version is there already."
+            else
+              (cd $folder && cargo publish --no-verify)
+            fi
+          done
