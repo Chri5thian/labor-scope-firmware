@@ -144,6 +144,7 @@ The library `labor_scope` is a package of its own. It does not need the program,
    and Linux.**
 3. **Install the library:** `python -m pip install labor-scope`. This works from the first release on. Before that, and on
    a Mac with Intel, take one of the two ways below. All of them also install numpy, which it needs.
+   With [uv](https://docs.astral.sh/uv/) you do not need step 2: `uv add labor-scope` in your project.
 4. **See whether it works**, without a Scope:
 
    ```sh
