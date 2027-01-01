@@ -1,7 +1,8 @@
 # Labor Scope in Rust
 
 A rewrite of the firmware (v1.0) of the Labor Scope, the oscilloscope add-on for the
-Erica Synths x Moritz Klein EDU DIY Labor, with programs for the computer. Unofficial and unfinished.
+Erica Synths x Moritz Klein [EDU DIY Labor](https://www.ericasynths.lv/edu-diy-labor/), with programs for the
+computer. Unofficial and unfinished.
 
 ![A Labor Scope on the EDU DIY Labor, with a sine wave on its screen](labor-scope.jpg)
 
