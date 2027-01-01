@@ -97,7 +97,7 @@ impl View {
 }
 
 /// The next of 1, 2, 5, 10, 20...
-fn round_step(least: f64) -> f64 {
+pub fn round_step(least: f64) -> f64 {
     let ten = 10f64.powf(least.log10().floor());
     // A little room, as 0.2 is not exactly 2 * 0.1.
     let steps = [1., 2., 5., 10.].map(|step| step * ten);

@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     thread::{self, JoinHandle},
@@ -18,10 +18,11 @@ use gpui::SharedString;
 use crate::{
     cli::Connection,
     link::{Batch, Source},
+    meters::{Amplitudes, Level, Meters, Note},
     record::{Recorded, Recorder, Tape, Taped},
-    settings::{Setting, Settings},
+    settings::{Device, Screen, Setting, Settings},
     timeline::Timeline,
-    trace::{SAMPLE_RATE, Setup, Trace},
+    trace::{CHANNELS, SAMPLE_RATE, Setup, Trace},
 };
 
 const RETRY: Duration = Duration::from_secs(1);
@@ -36,7 +37,11 @@ trait Scope {
     fn read(&mut self) -> io::Result<Trace>;
     fn settings(&mut self) -> io::Result<Option<Settings>>;
     fn change(&mut self, changes: &[(Setting, i16)]) -> io::Result<Settings>;
+    fn load_state(&mut self, slot: u8) -> io::Result<Settings>;
+    fn save_state(&mut self, slot: u8) -> io::Result<Settings>;
+    fn reset_voltmeter(&mut self) -> io::Result<()>;
     fn start_recording(&mut self) -> io::Result<()>;
+    fn start_watching(&mut self) -> io::Result<()>;
     fn samples(&mut self) -> io::Result<Batch>;
     fn stop_recording(&mut self) -> io::Result<()>;
 }
@@ -58,8 +63,24 @@ impl Scope for Source {
         self.change(changes)
     }
 
+    fn load_state(&mut self, slot: u8) -> io::Result<Settings> {
+        self.load_state(slot)
+    }
+
+    fn save_state(&mut self, slot: u8) -> io::Result<Settings> {
+        self.save_state(slot)
+    }
+
+    fn reset_voltmeter(&mut self) -> io::Result<()> {
+        self.reset_voltmeter()
+    }
+
     fn start_recording(&mut self) -> io::Result<()> {
         self.start_recording()
+    }
+
+    fn start_watching(&mut self) -> io::Result<()> {
+        self.start_watching()
     }
 
     fn samples(&mut self) -> io::Result<Batch> {
@@ -129,6 +150,37 @@ fn next_batch(timeline: &Timeline, part: Range<usize>) -> Batch {
     Batch { frames: timeline.frames()[start..end].to_vec(), lost: lost as u64, gap }
 }
 
+/// What the other measuring screens show, for all channels.
+pub struct Readings {
+    pub amplitudes: [Amplitudes; CHANNELS],
+    /// Right and up, from old to new: one line of the grid is 5.
+    pub figure: Vec<[f32; 2]>,
+    pub mean: [Level; CHANNELS],
+    pub rms: [Level; CHANNELS],
+    pub notes: [Option<Note>; CHANNELS],
+}
+
+impl Readings {
+    fn of(meters: &Meters) -> Self {
+        use std::array::from_fn;
+        Self {
+            amplitudes: from_fn(|ch| meters.amplitudes(ch).clone()),
+            figure: meters.lissajous().collect(),
+            mean: from_fn(|ch| meters.mean(ch)),
+            rms: from_fn(|ch| meters.rms(ch)),
+            notes: from_fn(|ch| meters.note(ch)),
+        }
+    }
+}
+
+/// What the Scope can do besides changing a setting. The slots of its states count from 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Job {
+    Load(u8),
+    Save(u8),
+    ResetVoltmeter,
+}
+
 /// What the window shows.
 #[derive(Clone)]
 pub struct State {
@@ -144,6 +196,8 @@ pub struct State {
     wanted: Vec<(Setting, i16)>,
     pub recording: Option<Progress>,
     pub take: Option<Take>,
+    /// None until a screen needed them.
+    pub readings: Option<Arc<Readings>>,
 }
 
 impl State {
@@ -157,6 +211,7 @@ impl State {
             wanted: Vec::new(),
             recording: None,
             take: None,
+            readings: None,
         }
     }
 
@@ -178,35 +233,65 @@ impl State {
         wanted.map(|(_, value)| *value).or_else(|| Some(self.settings?.get(setting)))
     }
 
-    /// Why there is no new picture, if so.
-    pub fn message(&self, setup: &Setup) -> Option<SharedString> {
+    /// The newest version 5, which has all screens of the Scope.
+    pub fn complete(&self) -> bool {
+        self.settings.is_some_and(|settings| settings.is_complete())
+    }
+
+    pub fn device(&self) -> Option<Device> {
+        Some(self.settings.filter(Settings::is_complete)?.device)
+    }
+
+    /// Why there is no new picture, if so, and whether it helps to open the Scope screen from here.
+    pub fn message(&self, setup: &Setup) -> Option<(SharedString, bool)> {
+        match &self.link {
+            Link::Searching => return Some(("Looking for the Labor Scope...".into(), false)),
+            Link::Lost(why) => return Some((why.clone(), false)),
+            Link::Connected { .. } => {}
+        }
+        if let Some(elsewhere) = self.value(Setting::Screen).and_then(elsewhere) {
+            return Some((elsewhere.into(), true));
+        }
         // A slow Time setting can take minutes for one picture.
         let picture = Duration::from_secs_f64(setup.width as f64 * setup.seconds_per_column());
-        let late = self.changed.elapsed() > picture * 2 + RETRY * 3;
-        match &self.link {
-            Link::Searching => Some("Looking for the Labor Scope...".into()),
-            Link::Lost(why) => Some(why.clone()),
-            Link::Connected { .. } if !late => None,
-            Link::Connected { .. } => match (self.value(Setting::Run), self.value(Setting::Mode)) {
-                // The window shows that it is stopped.
-                (Some(0), _) => None,
-                (Some(_), Some(1 | 2)) => Some(
-                    "Waiting for the trigger. For a live picture, choose the mode Auto, or open \
-                     the Scope screen on the Labor Scope."
-                        .into(),
-                ),
-                (Some(_), _) => Some(
-                    "No new picture. For a live one, open the Scope screen on the Labor Scope."
-                        .into(),
-                ),
-                (None, _) => Some(
-                    "No new picture. For a live one, open the Scope screen on the Labor Scope and \
-                     set Run to Running."
-                        .into(),
-                ),
-            },
+        if self.changed.elapsed() <= picture * 2 + RETRY * 3 {
+            return None;
         }
+        // Only the newest version 5 says which screen it shows.
+        let complete = self.complete();
+        let text = match (self.value(Setting::Run), self.value(Setting::Mode)) {
+            // The window shows that it is stopped.
+            (Some(0), _) => return None,
+            (Some(_), Some(1 | 2)) if complete => {
+                "Waiting for the trigger. For a live picture, choose the mode Auto."
+            }
+            (Some(_), _) if complete => "No new picture from the Scope.",
+            (Some(_), Some(1 | 2)) => {
+                "Waiting for the trigger. For a live picture, choose the mode Auto, or open the \
+                 Scope screen on the Labor Scope."
+            }
+            (Some(_), _) => {
+                "No new picture. For a live one, open the Scope screen on the Labor Scope."
+            }
+            (None, _) => {
+                "No new picture. For a live one, open the Scope screen on the Labor Scope and set \
+                 Run to Running."
+            }
+        };
+        Some((text.into(), false))
     }
+}
+
+/// Where the Scope is when it is on none of the screens that the window has.
+fn elsewhere(screen: i16) -> Option<&'static str> {
+    [
+        (Screen::Menu, "The Scope shows its menu."),
+        (Screen::ScreenSaver, "The Scope shows its screen saver."),
+        (Screen::Calibration, "The Scope is at its calibration."),
+        (Screen::Factory, "The Scope is at its calibration."),
+    ]
+    .into_iter()
+    .find_map(|(other, text)| (other as i16 == screen).then_some(text))
 }
 
 /// What a recording became.
@@ -234,8 +319,11 @@ struct Shared {
     state: Mutex<State>,
     /// Apart from the state, so that the window does not wait for a slow disk.
     writer: Mutex<Option<(PathBuf, Writer)>>,
-    /// Why a recording ended by itself.
-    trouble: Mutex<Option<String>>,
+    /// What happened by itself or after a job, and whether that went wrong.
+    news: Mutex<Option<(String, bool)>>,
+    jobs: Mutex<Vec<Job>>,
+    /// The window shows something that needs all samples.
+    watched: AtomicBool,
     /// Goes up with every change.
     version: AtomicU64,
     longest: usize,
@@ -262,7 +350,9 @@ impl Feed {
         let shared = Arc::new(Shared {
             state: Mutex::new(State::new()),
             writer: Mutex::new(None),
-            trouble: Mutex::new(None),
+            news: Mutex::new(None),
+            jobs: Mutex::default(),
+            watched: AtomicBool::new(false),
             version: AtomicU64::new(1),
             longest,
         });
@@ -274,7 +364,13 @@ impl Feed {
                 let result = match &mut reader {
                     Some(reader) => shared.step(reader),
                     None => open().and_then(|scope| {
-                        shared.step(reader.insert(Reader { scope, taping: false, looked: None }))
+                        shared.step(reader.insert(Reader {
+                            scope,
+                            mode: Mode::Idle,
+                            looked: None,
+                            screen: 0,
+                            meters: None,
+                        }))
                     }),
                 };
                 if let Err(why) = &result {
@@ -318,9 +414,21 @@ impl Feed {
         true
     }
 
-    /// Why a recording ended by itself. Says it once.
-    pub fn trouble(&self) -> Option<String> {
-        lock(&self.0.trouble).take()
+    /// What happened by itself or after a job, and whether that went wrong. Says it once.
+    pub fn news(&self) -> Option<(String, bool)> {
+        lock(&self.0.news).take()
+    }
+
+    /// Whether to keep the [`Readings`] up to date.
+    pub fn watch(&self, on: bool) {
+        self.0.watched.store(on, Ordering::Relaxed);
+    }
+
+    /// Asks the Scope for something, if there is one.
+    pub fn ask(&self, job: Job) {
+        if lock(&self.0.state).connected() {
+            lock(&self.0.jobs).push(job);
+        }
     }
 
     /// Asks `path` for a new file with this extension. Can wait for the disk.
@@ -364,38 +472,70 @@ impl Feed {
 /// An open Scope.
 struct Reader<S> {
     scope: S,
-    /// It keeps its samples for us.
-    taping: bool,
+    mode: Mode,
     looked: Option<Instant>,
+    /// What the Scope showed last.
+    screen: i16,
+    /// They stay, so that a stopped one still has something to show.
+    meters: Option<Meters>,
+}
+
+/// What the Scope keeps its samples for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Idle,
+    /// Only to look at, so it may miss some while it saves a file.
+    Watching,
+    Taping,
 }
 
 impl Shared {
     fn step(&self, reader: &mut Reader<impl Scope>) -> io::Result<()> {
-        let scope = &mut reader.scope;
         let wanted = lock(&self.state).wanted.clone();
         if !wanted.is_empty() {
-            let settings = scope.change(&wanted)?;
+            let settings = reader.scope.change(&wanted)?;
             let mut state = lock(&self.state);
             state.settings = Some(settings);
             // What came in meanwhile goes next time.
             state.wanted.retain(|change| !wanted.contains(change));
         }
 
-        let tape = matches!(&*lock(&self.writer), Some((_, Writer::Samples(..))));
-        if tape != reader.taping {
-            if tape {
-                scope.start_recording()?;
-            } else {
-                scope.stop_recording()?;
-            }
-            reader.taping = tape;
+        self.work(reader)?;
+
+        let settings = lock(&self.state).settings.filter(Settings::is_complete);
+        if let Some(settings) = settings {
+            self.entered(reader, settings.get(Setting::Screen));
         }
-        if tape {
+        let taping = matches!(&*lock(&self.writer), Some((_, Writer::Samples(..))));
+        let mode = match settings {
+            _ if taping => Mode::Taping,
+            Some(_) if self.watched.load(Ordering::Relaxed) => Mode::Watching,
+            _ => Mode::Idle,
+        };
+        let scope = &mut reader.scope;
+        if mode != reader.mode {
+            // Both start anew, so a recording has no gap of before it.
+            match mode {
+                Mode::Idle => scope.stop_recording()?,
+                Mode::Watching => scope.start_watching()?,
+                Mode::Taping => scope.start_recording()?,
+            }
+            reader.mode = mode;
+        }
+        if mode != Mode::Idle {
             let batch = scope.samples()?;
             // A picture takes time, and the Scope cannot wait for more than half a second.
             let late = batch.frames.len() > SAMPLE_RATE as usize / 10;
-            self.tape(batch);
-            if late || reader.looked.is_some_and(|at| at.elapsed() < LOOK) {
+            if let Some(settings) = settings.filter(|_| !batch.frames.is_empty()) {
+                let meters = reader.meters.get_or_insert_with(|| Meters::new(&settings));
+                meters.set(&settings);
+                meters.add(&batch.frames);
+                lock(&self.state).readings = Some(Arc::new(Readings::of(meters)));
+            }
+            if taping {
+                self.tape(batch);
+            }
+            if late || taping && reader.looked.is_some_and(|at| at.elapsed() < LOOK) {
                 return Ok(());
             }
         }
@@ -403,6 +543,55 @@ impl Shared {
         let (trace, settings) = (scope.read()?, scope.settings()?);
         self.take(trace, settings, scope.demo());
         Ok(())
+    }
+
+    /// Does what was asked for. What the Scope refuses is news, and no reason to let go of it.
+    fn work(&self, reader: &mut Reader<impl Scope>) -> io::Result<()> {
+        let scope = &mut reader.scope;
+        for job in std::mem::take(&mut *lock(&self.jobs)) {
+            let (done, news) = match job {
+                Job::Load(slot) => {
+                    (scope.load_state(slot).map(Some), format!("Loaded state {}", slot + 1))
+                }
+                Job::Save(slot) => {
+                    (scope.save_state(slot).map(Some), format!("Saved state {}", slot + 1))
+                }
+                Job::ResetVoltmeter => {
+                    reader.meters.iter_mut().for_each(Meters::reset_voltmeter);
+                    (scope.reset_voltmeter().map(|()| None), String::new())
+                }
+            };
+            let news = match done {
+                Ok(settings) => {
+                    if settings.is_some() {
+                        lock(&self.state).settings = settings;
+                    }
+                    (news, false)
+                }
+                Err(why) => match why.kind() {
+                    io::ErrorKind::NotFound | io::ErrorKind::Unsupported | io::ErrorKind::Other => {
+                        (why.to_string(), true)
+                    }
+                    _ => return Err(why),
+                },
+            };
+            *lock(&self.news) = Some(news);
+        }
+        Ok(())
+    }
+
+    /// Does what belongs to another screen on the Scope.
+    fn entered(&self, reader: &mut Reader<impl Scope>, screen: i16) {
+        if std::mem::replace(&mut reader.screen, screen) == screen {
+            return;
+        }
+        if screen == Screen::Voltmeter as i16 {
+            // The Scope also does.
+            reader.meters.iter_mut().for_each(Meters::reset_voltmeter);
+        } else if screen == Screen::Scope as i16 {
+            // Its first picture needs some time.
+            lock(&self.state).changed = Instant::now();
+        }
     }
 
     fn take(&self, trace: Trace, settings: Option<Settings>, demo: bool) {
@@ -421,6 +610,7 @@ impl Shared {
     fn lose(&self, why: &io::Error) {
         // The Scope can come back with other settings.
         self.stop_with(&why.to_string());
+        lock(&self.jobs).clear();
         let mut state = lock(&self.state);
         state.wanted.clear();
         state.link = Link::Lost(why.to_string().into());
@@ -497,7 +687,7 @@ impl Shared {
         };
         let space = if why.is_empty() { "" } else { " " };
         let trouble = format!("Recording stopped: {why}{space}{trouble}");
-        *lock(&self.trouble) = Some(trouble);
+        *lock(&self.news) = Some((trouble, true));
     }
 }
 
@@ -521,8 +711,10 @@ mod tests {
     /// Comes once the file is done.
     fn trouble(feed: &Feed) -> String {
         let found = std::cell::OnceCell::new();
-        wait_for(feed, |_| feed.trouble().is_some_and(|why| found.set(why).is_ok()));
-        found.into_inner().unwrap()
+        wait_for(feed, |_| feed.news().is_some_and(|news| found.set(news).is_ok()));
+        let (trouble, wrong) = found.into_inner().unwrap();
+        assert!(wrong);
+        trouble
     }
 
     fn folder(name: &str) -> PathBuf {
@@ -559,6 +751,18 @@ mod tests {
                 fn change(&mut self, _: &[(Setting, i16)]) -> io::Result<Settings> {
                     panic!("it cannot")
                 }
+                fn load_state(&mut self, _: u8) -> io::Result<Settings> {
+                    panic!("it cannot")
+                }
+                fn save_state(&mut self, _: u8) -> io::Result<Settings> {
+                    panic!("it cannot")
+                }
+                fn reset_voltmeter(&mut self) -> io::Result<()> {
+                    panic!("it cannot")
+                }
+                fn start_watching(&mut self) -> io::Result<()> {
+                    panic!("it cannot")
+                }
                 fn start_recording(&mut self) -> io::Result<()> {
                     panic!("it cannot")
                 }
@@ -588,6 +792,9 @@ mod tests {
         busy: bool,
         batches: VecDeque<Batch>,
         recording: bool,
+        watching: bool,
+        /// How often the voltmeter was reset.
+        resets: usize,
         gone: bool,
     }
 
@@ -608,8 +815,28 @@ mod tests {
                 busy: false,
                 batches: VecDeque::new(),
                 recording: false,
+                watching: false,
+                resets: 0,
                 gone: false,
             })))
+        }
+
+        /// With the newest version 5, which has all screens.
+        fn complete() -> Self {
+            let scope = Self::new();
+            {
+                let settings = &mut lock(&scope.0).settings;
+                for (setting, value) in [
+                    (Setting::Screen, Screen::Scope as i16),
+                    (Setting::LissajousRun, 1),
+                    (Setting::LissajousTime, 10),
+                    (Setting::SpectrumRun, 1),
+                    (Setting::SpectrumBlock, 1024),
+                ] {
+                    settings.set(setting, value);
+                }
+            }
+            scope
         }
 
         fn feed(&self, longest: usize) -> Feed {
@@ -647,8 +874,39 @@ mod tests {
             Ok(inside.settings)
         }
 
+        /// The first state is empty.
+        fn load_state(&mut self, slot: u8) -> io::Result<Settings> {
+            if slot == 0 {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "State 1 is empty."));
+            }
+            let mut inside = lock(&self.0);
+            inside.settings.set(Setting::Screen, Screen::Spectrum as i16);
+            Ok(inside.settings)
+        }
+
+        fn save_state(&mut self, slot: u8) -> io::Result<Settings> {
+            let mut inside = lock(&self.0);
+            inside.settings.device.states |= 1 << slot;
+            Ok(inside.settings)
+        }
+
+        fn reset_voltmeter(&mut self) -> io::Result<()> {
+            lock(&self.0).resets += 1;
+            Ok(())
+        }
+
+        /// As the Scope, without what it still had from before.
         fn start_recording(&mut self) -> io::Result<()> {
-            lock(&self.0).recording = true;
+            let mut inside = lock(&self.0);
+            inside.batches.clear();
+            (inside.recording, inside.watching) = (true, false);
+            Ok(())
+        }
+
+        fn start_watching(&mut self) -> io::Result<()> {
+            let mut inside = lock(&self.0);
+            inside.batches.clear();
+            (inside.recording, inside.watching) = (false, true);
             Ok(())
         }
 
@@ -658,7 +916,8 @@ mod tests {
         }
 
         fn stop_recording(&mut self) -> io::Result<()> {
-            lock(&self.0).recording = false;
+            let mut inside = lock(&self.0);
+            (inside.recording, inside.watching) = (false, false);
             Ok(())
         }
     }
@@ -753,6 +1012,99 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// 440 Hz of 5 V on the first channel, and 3 V on the second.
+    fn tone(frames: usize) -> Batch {
+        let wave = |i| (i as f64 * 440.0 / SAMPLE_RATE * std::f64::consts::TAU).sin() * 5000.0;
+        let frames = (0..frames).map(|i| [wave(i) as i16, 3000, 0]).collect();
+        Batch { frames, ..Batch::default() }
+    }
+
+    #[test]
+    fn watches_for_the_screens_that_need_it() {
+        let scope = Synced::complete();
+        let feed = scope.feed(LONGEST);
+        assert!(feed.state().complete() && feed.state().readings.is_none());
+        assert!(!lock(&scope.0).watching, "the scope screen does without");
+        feed.watch(true);
+        wait_for(&feed, |_| lock(&scope.0).watching);
+        lock(&scope.0).batches.push_back(tone(48_000));
+        wait_for(&feed, |state| state.readings.is_some());
+        let readings = feed.state().readings.unwrap();
+        let (hertz, _) = readings.amplitudes[0].peak().unwrap();
+        assert!((hertz - 440.0).abs() < 12.0, "{hertz}");
+        assert_eq!(readings.notes[0].as_ref().unwrap().name, "A4");
+        assert!((readings.mean[1].now - 3.0).abs() < 0.01 && !readings.figure.is_empty());
+
+        // The lowest and highest start again by hand, and when the Scope opens its voltmeter.
+        let lowest = |feed: &Feed| feed.state().readings.unwrap().mean[1].min;
+        let give = |mv: i16| {
+            let frames = vec![[0, mv, 0]; 24_000];
+            let before = feed.state().readings.unwrap();
+            lock(&scope.0).batches.push_back(Batch { frames, ..Batch::default() });
+            wait_for(&feed, |state| !Arc::ptr_eq(state.readings.as_ref().unwrap(), &before));
+        };
+        give(1000);
+        give(4000);
+        assert!(lowest(&feed) < 1.1);
+        feed.ask(Job::ResetVoltmeter);
+        wait_for(&feed, |_| lock(&scope.0).resets == 1);
+        give(4000);
+        assert!(lowest(&feed) > 3.9, "{}", lowest(&feed));
+        give(1000);
+        assert!(lowest(&feed) < 1.1);
+        give(4000);
+        feed.change(Setting::Screen, Screen::Voltmeter as i16);
+        wait_for(&feed, |state| state.wanted.is_empty());
+        give(4000);
+        assert!(lowest(&feed) > 3.9, "{}", lowest(&feed));
+
+        feed.watch(false);
+        wait_for(&feed, |_| !lock(&scope.0).watching);
+        assert!(feed.state().readings.is_some(), "what is stopped still shows");
+    }
+
+    #[test]
+    fn a_recording_starts_clean_while_watching() {
+        let folder = folder("watch");
+        let scope = Synced::complete();
+        let feed = scope.feed(LONGEST);
+        feed.watch(true);
+        wait_for(&feed, |_| lock(&scope.0).watching);
+        lock(&scope.0).batches.push_back(batch(0..500, 20, true));
+        wait_for(&feed, |state| state.readings.is_some());
+        let before = feed.state().readings.unwrap();
+        feed.start_recording(|_| Ok(folder.join("take.wav")), Setup::default()).unwrap();
+        wait_for(&feed, |_| lock(&scope.0).recording);
+        lock(&scope.0).batches.push_back(tone(4800));
+        wait_for(&feed, |state| state.recording == Some(Progress::Samples(4800)));
+        let after = feed.state().readings.unwrap();
+        assert!(!Arc::ptr_eq(&before, &after), "the same samples also show");
+        let (_, done) = feed.stop_recording().unwrap().unwrap();
+        assert_eq!(done, Done::Samples(Taped { samples: 4800, lost: 0, gaps: 0 }));
+        wait_for(&feed, |_| lock(&scope.0).watching);
+        assert_eq!(feed.state().take.unwrap().timeline().len(), 4800, "watching adds nothing");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn loads_and_saves_states() {
+        let scope = Synced::complete();
+        let feed = scope.feed(LONGEST);
+        let news = |job| {
+            feed.ask(job);
+            let found = std::cell::OnceCell::new();
+            wait_for(&feed, |_| feed.news().is_some_and(|news| found.set(news).is_ok()));
+            found.into_inner().unwrap()
+        };
+        assert_eq!(news(Job::Save(2)), ("Saved state 3".into(), false));
+        assert_eq!(feed.state().device().unwrap().states, 0b100);
+        assert_eq!(news(Job::Load(2)), ("Loaded state 3".into(), false));
+        let screen = |state: &State| state.value(Setting::Screen);
+        assert_eq!(screen(&feed.state()), Some(Screen::Spectrum as i16));
+        assert_eq!(news(Job::Load(0)), ("State 1 is empty.".into(), true));
+        assert!(feed.state().connected(), "a refusal is no reason to let go");
+    }
+
     #[test]
     fn a_recording_ends_with_the_scope_or_at_the_limit() {
         let folder = folder("limit");
@@ -808,7 +1160,7 @@ mod tests {
         assert!(done.pictures >= 3 && rows(&path) == done.pictures * COLUMNS);
         // Never over an existing recording.
         assert!(feed.start_recording(|_| Ok(path), Setup::default()).is_err());
-        assert!(!feed.recording() && feed.trouble().is_none());
+        assert!(!feed.recording() && feed.news().is_none());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -838,7 +1190,7 @@ mod tests {
         let trouble = trouble(&feed);
         assert!(!feed.recording());
         assert!(trouble.starts_with("Recording stopped: Unplugged. Saved 2 pictures"), "{trouble}");
-        assert!(feed.trouble().is_none(), "says it once");
+        assert!(feed.news().is_none(), "says it once");
         scope.send(Ok(flat(9))).unwrap();
         wait_for(&feed, State::connected);
         assert_eq!(rows(&path), 2 * COLUMNS, "nothing after it came back");
@@ -886,7 +1238,7 @@ mod tests {
         assert!(give(Ok(flat(2))).changed > changed);
         let lost = give(Err(io::Error::other("Unplugged.")));
         assert_eq!(lost.link_name(), "No Scope");
-        assert_eq!(lost.message(&Setup::default()), Some("Unplugged.".into()));
+        assert_eq!(lost.message(&Setup::default()), Some(("Unplugged.".into(), false)));
         assert!(give(Ok(flat(3))).connected());
         assert_eq!(opened.load(Ordering::Relaxed), 2);
 
@@ -904,13 +1256,24 @@ mod tests {
         let changed = Instant::now() - Duration::from_secs(4);
         let link = Link::Connected { demo: false };
         let mut state = State { link, changed, ..State::new() };
-        assert!(state.message(&Setup::default()).unwrap().starts_with("No new picture."));
+        let text = |state: &State| state.message(&Setup::default()).unwrap().0;
+        assert!(text(&state).starts_with("No new picture."));
         // One picture takes 11 seconds here.
         assert_eq!(state.message(&Setup { time_ms: 1000, ..Setup::default() }), None);
         // Version 5 tells why.
         state.settings = Some(lock(&Synced::new().0).settings);
         assert_eq!(state.message(&Setup::default()), None, "it is stopped");
         state.wanted = vec![(Setting::Run, 1), (Setting::Mode, 1)];
-        assert!(state.message(&Setup::default()).unwrap().starts_with("Waiting for the trigger."));
+        assert!(text(&state).starts_with("Waiting for the trigger."));
+        assert!(text(&state).contains("open the Scope screen"), "it does not say what it shows");
+
+        // The newest one also tells which screen it shows, and can open another.
+        state.settings = Some(lock(&Synced::complete().0).settings);
+        assert!(text(&state).ends_with("choose the mode Auto."));
+        state.changed = Instant::now();
+        assert_eq!(state.message(&Setup::default()), None);
+        state.wanted.push((Setting::Screen, Screen::Menu as i16));
+        let menu = ("The Scope shows its menu.".into(), true);
+        assert_eq!(state.message(&Setup::default()), Some(menu), "at once");
     }
 }

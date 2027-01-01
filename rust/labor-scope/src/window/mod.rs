@@ -1,12 +1,14 @@
 //! The window: the live picture of the Scope and its settings, which change on both sides, and
-//! recordings to look through. Dark and calm, with the matte panel, the knobs and the channel
+//! recordings to look through. It has the same screens as the Scope, and goes along with it. Dark and calm, with the matte panel, the knobs and the channel
 //! colours of the Labor.
 
 mod feed;
 mod frame;
 mod parts;
+mod plots;
 mod recording;
 mod screen;
+mod views;
 
 use std::{
     cell::{Cell, RefCell},
@@ -32,17 +34,19 @@ use crate::{
     cli::{Connection, volts},
     link::Batch,
     record::{Recorded, Taped, clipped, save},
-    settings::{self, Setting},
+    settings::{self, Screen, Setting},
     timeline::Timeline,
     trace::{CHANNELS, Measured, RANGES, SAMPLE_RATE, Setup, Trace, WIDTHS},
 };
-use feed::{Done, Feed, Progress, State, Take};
+use feed::{Done, Feed, Job, Progress, State, Take};
 use recording::{View, duration};
 
 /// The Time settings in the menu of the Scope, in milliseconds. Its Fine Time has all between.
 const TIMES: [i16; 11] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
+/// The same for the Lissajous figure. The Scope has all tens up to 250 ms, and then every 250.
+const FIGURE_TIMES: [i16; 10] = [10, 20, 50, 100, 250, 500, 1000, 2000, 4000, 8000];
 /// Of the offset and the level, in millivolts.
-const LIMIT: i32 = 20_000;
+const LIMIT: i16 = 20_000;
 /// A longer part is not copied for its measurements: then only the lowest and highest are known.
 const LONG: usize = 1_000_000;
 
@@ -79,6 +83,15 @@ enum Knob {
     Time,
     Level,
     Position,
+    /// Of the Lissajous figure.
+    FigureRange(u8),
+    FigureOffset(u8),
+    FigureTime,
+    /// Volts at the top of the spectrum.
+    Top,
+    Brightness,
+    Dim,
+    ScreenSaver,
 }
 
 impl Knob {
@@ -89,62 +102,97 @@ impl Knob {
             Self::Time => Setting::Time,
             Self::Level => Setting::Level,
             Self::Position => Setting::Position,
+            Self::FigureRange(ch) => Setting::LissajousRange(ch),
+            Self::FigureOffset(ch) => Setting::LissajousOffset(ch),
+            Self::FigureTime => Setting::LissajousTime,
+            Self::Top => Setting::SpectrumTop,
+            Self::Brightness => Setting::Brightness,
+            Self::Dim => Setting::Dim,
+            Self::ScreenSaver => Setting::ScreenSaver,
         }
     }
 
-    /// The value after so many steps. `width` is the one of the Scope.
-    fn turned(self, value: i16, steps: i32, width: i16) -> i16 {
-        let add =
-            |step: i32, low: i32, high: i32| (value as i32 + steps * step).clamp(low, high) as i16;
+    /// The lowest and the highest value. `width` is the one of the Scope.
+    fn limits(self, width: i16) -> (i16, i16) {
         match self {
-            Self::Range(_) => add(1, 0, RANGES.len() as i32 - 1),
-            Self::Offset(_) | Self::Level => add(100, -LIMIT, LIMIT),
-            Self::Position => add(width as i32 / 32, 0, width as i32),
-            Self::Time => {
-                let last = TIMES.len() as i32 - 1;
-                let next = TIMES.iter().position(|time| *time >= value).map_or(last, |i| i as i32);
-                // From a time between two of these, the next one is one step up.
-                let between = steps > 0 && TIMES[next as usize] != value;
-                TIMES[(next + steps - between as i32).clamp(0, last) as usize]
-            }
+            Self::Range(_) | Self::FigureRange(_) => (0, RANGES.len() as i16 - 1),
+            Self::Offset(_) | Self::Level | Self::FigureOffset(_) => (-LIMIT, LIMIT),
+            Self::Position => (0, width),
+            Self::Time => (TIMES[0], TIMES[TIMES.len() - 1]),
+            Self::FigureTime => (FIGURE_TIMES[0], FIGURE_TIMES[FIGURE_TIMES.len() - 1]),
+            Self::Top => (1, 10),
+            Self::Brightness => (0, 100),
+            Self::Dim | Self::ScreenSaver => (0, 10),
         }
+    }
+
+    /// Its steps, if they are not all as large.
+    fn stops(self) -> Option<&'static [i16]> {
+        match self {
+            Self::Time => Some(&TIMES),
+            Self::FigureTime => Some(&FIGURE_TIMES),
+            _ => None,
+        }
+    }
+
+    /// The value after so many steps.
+    fn turned(self, value: i16, steps: i32, width: i16) -> i16 {
+        let Some(stops) = self.stops() else {
+            let step = match self {
+                Self::Offset(_) | Self::Level | Self::FigureOffset(_) => 100,
+                Self::Position => width as i32 / 32,
+                Self::Brightness => 5,
+                _ => 1,
+            };
+            let (low, high) = self.limits(width);
+            return (value as i32 + steps * step).clamp(low as i32, high as i32) as i16;
+        };
+        let last = stops.len() as i32 - 1;
+        let next = stops.iter().position(|time| *time >= value).map_or(last, |i| i as i32);
+        // From a time between two of these, the next one is one step up.
+        let between = steps > 0 && stops[next as usize] != value;
+        stops[(next + steps - between as i32).clamp(0, last) as usize]
     }
 
     /// Where it stands, from 0 to 1.
     fn place(self, value: i16, width: i16) -> f32 {
         let value = value as f32;
-        match self {
-            Self::Range(_) => value / (RANGES.len() - 1) as f32,
-            Self::Offset(_) | Self::Level => 0.5 + value / (2 * LIMIT) as f32,
-            Self::Position => value / width as f32,
-            Self::Time => {
-                let next = TIMES.iter().position(|time| *time as f32 >= value);
-                let next = next.unwrap_or(TIMES.len() - 1);
-                let back = match next.checked_sub(1).map(|i| TIMES[i] as f32) {
-                    Some(last) => (TIMES[next] as f32 - value) / (TIMES[next] as f32 - last),
-                    None => 0.,
-                };
-                (next as f32 - back.max(0.)) / (TIMES.len() - 1) as f32
-            }
-        }
+        let Some(stops) = self.stops() else {
+            let (low, high) = self.limits(width);
+            return (value - low as f32) / (high as f32 - low as f32);
+        };
+        let next = stops.iter().position(|time| *time as f32 >= value).unwrap_or(stops.len() - 1);
+        let back = match next.checked_sub(1).map(|i| stops[i] as f32) {
+            Some(last) => (stops[next] as f32 - value) / (stops[next] as f32 - last),
+            None => 0.,
+        };
+        (next as f32 - back.max(0.)) / (stops.len() - 1) as f32
     }
 
     /// Where a Scope without saved settings starts.
     fn start(self, width: i16) -> i16 {
         match self {
-            Self::Range(_) | Self::Offset(_) | Self::Level => 0,
             Self::Time => TIMES[0],
+            Self::FigureTime => FIGURE_TIMES[0],
             Self::Position => width / 2,
+            Self::Top => 10,
+            Self::Brightness => 70,
+            _ => 0,
         }
     }
 
     /// What can be typed.
     fn hint(self) -> &'static str {
         match self {
-            Self::Range(_) => "5, 4, 3, 2 or 1 V, or 500, 200 or 100 mV",
-            Self::Offset(_) | Self::Level => "-20 to 20 V, or with mV behind it",
+            Self::Range(_) | Self::FigureRange(_) => "5, 4, 3, 2 or 1 V, or 500, 200 or 100 mV",
+            Self::Offset(_) | Self::Level | Self::FigureOffset(_) => {
+                "-20 to 20 V, or with mV behind it"
+            }
             Self::Time => "1 to 2000 ms. With Fine Time off the Scope takes the next longer step.",
-            Self::Position => "0 to 100 %",
+            Self::FigureTime => "10 to 8000 ms. The Scope takes the next longer one that it has.",
+            Self::Position | Self::Brightness => "0 to 100 %",
+            Self::Top => "1 to 10 V",
+            Self::Dim | Self::ScreenSaver => "off, 10s, 30s, or 1m, 2m, 5m, 10m, 15m, 20m to 30m",
         }
     }
 
@@ -159,18 +207,35 @@ impl Knob {
         }
         let change = format!("{}={text}", settings::name(self.setting()));
         let (_, value) = *settings::parse(&change).ok()?.first()?;
-        (self != Self::Time || (1..=2000).contains(&value)).then_some(value)
+        let (low, high) = self.limits(width);
+        (low..=high).contains(&value).then_some(value)
     }
 
     fn text(self, value: i16, width: i16) -> String {
         match self {
-            Self::Range(_) => range_text(RANGES[(value as usize).min(RANGES.len() - 1)]),
-            Self::Offset(_) | Self::Level => {
+            Self::Range(_) | Self::FigureRange(_) => {
+                range_text(RANGES[(value as usize).min(RANGES.len() - 1)])
+            }
+            Self::Offset(_) | Self::Level | Self::FigureOffset(_) => {
                 let digits = if value % 100 == 0 { 1 } else { 2 };
                 volts(Some(value as f32 / 1000.), false, digits)
             }
             Self::Position => format!("{:.0}%", value as f32 * 100. / width as f32),
-            Self::Time => format!("{value} ms"),
+            Self::Time | Self::FigureTime => format!("{value} ms"),
+            Self::Top => format!("{value} V"),
+            Self::Brightness => format!("{value}%"),
+            Self::Dim | Self::ScreenSaver if value == 0 => "Off".into(),
+            Self::Dim | Self::ScreenSaver => settings::text(self.setting(), value),
+        }
+    }
+
+    /// How many marks are around it. Those are the large ones.
+    fn marks(self) -> usize {
+        match self {
+            Self::Time => TIMES.len(),
+            Self::FigureTime => FIGURE_TIMES.len(),
+            Self::Brightness | Self::Dim | Self::ScreenSaver => 11,
+            _ => 0,
         }
     }
 }
@@ -247,6 +312,10 @@ pub struct Panel {
     saving: (Option<Sender<()>>, Receiver<()>),
     /// Part of a step that was scrolled on this knob.
     scrolled: Option<(Knob, f32)>,
+    /// One of the [`views::SCREENS`], the same as on the Scope.
+    screen: Screen,
+    /// Whether to save over this state.
+    asking: Option<u8>,
     /// What happened last, and whether it went wrong.
     note: (SharedString, bool),
     focus: FocusHandle,
@@ -264,8 +333,8 @@ impl Panel {
                     let version = panel.feed.version();
                     if version != seen {
                         seen = version;
-                        if let Some(trouble) = panel.feed.trouble() {
-                            panel.note = (trouble.into(), true);
+                        if let Some((news, wrong)) = panel.feed.news() {
+                            panel.note = (news.into(), wrong);
                         }
                         panel.follow();
                         cx.notify();
@@ -303,6 +372,8 @@ impl Panel {
             scrolled: None,
             controls_scrolled: None,
             saving: (Some(busy), saved),
+            screen: Screen::Scope,
+            asking: None,
             note: ("".into(), false),
             focus: cx.focus_handle(),
         }
@@ -311,6 +382,15 @@ impl Panel {
     /// Does what belongs to news from the Scope.
     fn follow(&mut self) {
         let state = self.feed.state();
+        if state.connected() {
+            // Only the newest version 5 says where it is.
+            let screen = state.value(Setting::Screen).filter(|_| state.complete());
+            let screen = screen.map_or(Some(Screen::Scope), views::followed);
+            if let Some(screen) = screen.filter(|screen| *screen != self.screen) {
+                (self.screen, self.asking) = (screen, None);
+            }
+        }
+        self.feed.watch(views::measures(self.screen));
         let running = matches!(state.recording, Some(Progress::Samples(_)));
         if running && !self.running {
             (self.playback, self.view, self.selection) = (true, View::new(), None);
@@ -538,8 +618,8 @@ impl Panel {
             None => {}
             Some(Drag::Knob { knob, from, turned }) => {
                 let pixels = match knob {
-                    Knob::Offset(_) | Knob::Level => 3.0,
-                    Knob::Position => 6.0,
+                    Knob::Offset(_) | Knob::Level | Knob::FigureOffset(_) => 3.0,
+                    Knob::Position | Knob::Brightness => 6.0,
                     _ => 14.0,
                 };
                 let now = ((*from - event.position.y) / px(pixels)) as i32;
@@ -668,7 +748,7 @@ impl Panel {
             _ if event.is_held => {}
             "a" => self.look(|view, _, _| view.all(), cx),
             "escape" => {
-                self.selection = None;
+                (self.selection, self.asking) = (None, None);
                 cx.notify();
             }
             "v" => {
@@ -676,8 +756,10 @@ impl Panel {
                 cx.notify();
             }
             "r" => self.toggle_recording(cx),
-            "h" => self.toggle_hold(cx),
-            "s" => self.save(if shift { "csv" } else { "wav" }, cx),
+            "h" if self.screen == Screen::Scope => self.toggle_hold(cx),
+            "s" if self.screen == Screen::Scope || self.playback => {
+                self.save(if shift { "csv" } else { "wav" }, cx);
+            }
             "o" => {
                 self.overlay = !self.overlay;
                 cx.notify();
@@ -772,17 +854,24 @@ impl Panel {
                 panel.turn(knob, steps, cx);
                 cx.stop_propagation();
             }))
-            .child(match knob {
-                Knob::Range(ch) => parts::knob(turned, 0., 30., 0, self.ink(ch as usize)),
-                Knob::Offset(ch) => parts::knob(turned, 0.5, 30., 0, self.ink(ch as usize)),
-                Knob::Time => parts::knob(turned, 0., 46., TIMES.len(), rgb(PRINT).into()),
-                Knob::Level => {
-                    let source = self.value(state, Setting::Source).clamp(0, 2);
-                    parts::knob(turned, 0.5, 30., 0, self.ink(source as usize))
-                }
-                Knob::Position => parts::knob(turned, 0.5, 30., 0, rgb(PRINT).into()),
+            .child({
+                let ink = match knob {
+                    Knob::Range(ch) | Knob::Offset(ch) => self.ink(ch as usize),
+                    Knob::FigureRange(ch) | Knob::FigureOffset(ch) => channel_color(ch as usize),
+                    Knob::Level => {
+                        self.ink(self.value(state, Setting::Source).clamp(0, 2) as usize)
+                    }
+                    _ => rgb(PRINT).into(),
+                };
+                let middle = matches!(
+                    knob,
+                    Knob::Offset(_) | Knob::FigureOffset(_) | Knob::Level | Knob::Position
+                );
+                let zero = if middle { 0.5 } else { 0. };
+                let across = if knob.marks() > 0 { 46. } else { 30. };
+                parts::knob(turned, zero, across, knob.marks(), ink)
             })
-            .child(print(text, if knob == Knob::Time { 15. } else { 13. }).mt(px(-4.)))
+            .child(print(text, if knob.marks() > 0 { 15. } else { 13. }).mt(px(-4.)))
     }
 
     /// The menu of a knob, and behind it what closes it again.
@@ -948,8 +1037,8 @@ impl Panel {
         self.switch(name, choices.map(|(label, value)| (label, value == now)), choose, cx)
     }
 
-    /// Jack, range, offset and coupling of each channel.
-    fn inputs(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The channels, to show or hide them.
+    fn jacks(&self, cx: &mut Context<Self>) -> gpui::Div {
         let jacks = (0..CHANNELS).map(|ch| {
             let (number, on) = (ch + 1, self.shown[ch]);
             div().flex_1().flex().justify_center().child(
@@ -968,7 +1057,28 @@ impl Panel {
                     .on_click(cx.listener(move |panel, _, _, cx| panel.toggle_channel(ch, cx))),
             )
         });
-        let jacks: Vec<_> = jacks.collect();
+        div().flex().pl(px(NAMES)).children(jacks)
+    }
+
+    fn coupling(&self, state: &State, cx: &mut Context<Self>) -> gpui::Div {
+        let switches: Vec<_> = (0..CHANNELS as u8)
+            .map(|ch| {
+                let name = format!("Coupling of channel {}", ch + 1);
+                let choices = [("DC", 0), ("AC", 1)];
+                self.setting(state, name, Setting::Coupling(ch), choices, cx).flex_1()
+            })
+            .collect();
+        row("Coupling").gap(px(6.)).children(switches)
+    }
+
+    /// Jack, range, offset and coupling of each channel, for the scope or the Lissajous figure.
+    fn inputs(
+        &self,
+        state: &State,
+        figure: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let heads = if figure { self.figure_heads(state) } else { self.jacks(cx) };
         let mut knobs = |name: &'static str, knob: fn(u8) -> Knob| {
             let knobs: Vec<_> = (0..CHANNELS as u8)
                 .map(|ch| self.knob(state, knob(ch), format!("{name} of channel {}", ch + 1), cx))
@@ -976,23 +1086,13 @@ impl Panel {
                 .collect();
             row(name).children(knobs)
         };
-        let (ranges, offsets) = (knobs("Range", Knob::Range), knobs("Offset", Knob::Offset));
-        let coupling = (!state.original).then(|| {
-            let switches: Vec<_> = (0..CHANNELS as u8)
-                .map(|ch| {
-                    let name = format!("Coupling of channel {}", ch + 1);
-                    let choices = [("DC", 0), ("AC", 1)];
-                    self.setting(state, name, Setting::Coupling(ch), choices, cx).flex_1()
-                })
-                .collect();
-            row("Coupling").gap(px(6.)).children(switches)
-        });
-        section()
-            .gap(px(4.))
-            .child(div().flex().pl(px(NAMES)).children(jacks))
-            .child(ranges)
-            .child(offsets)
-            .children(coupling)
+        let (ranges, offsets) = if figure {
+            (knobs("Range", Knob::FigureRange), knobs("Offset", Knob::FigureOffset))
+        } else {
+            (knobs("Range", Knob::Range), knobs("Offset", Knob::Offset))
+        };
+        let coupling = (!state.original).then(|| self.coupling(state, cx));
+        section().gap(px(4.)).child(heads).child(ranges).child(offsets).children(coupling)
     }
 
     fn time(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1004,9 +1104,20 @@ impl Panel {
             |panel, i, _| panel.overlay = i == 1,
             cx,
         );
-        let under = |name, switch| {
+        self.time_and(state, Knob::Time, [("Width", width), ("View", view)], cx)
+    }
+
+    /// The large knob for the time, with two switches beside it.
+    fn time_and(
+        &self,
+        state: &State,
+        knob: Knob,
+        switches: [(&'static str, gpui::Div); 2],
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let switches = switches.map(|(name, switch)| {
             div().flex().flex_col().gap(px(4.)).child(print(name, 12.5)).child(switch)
-        };
+        });
         section()
             .flex_row()
             .items_center()
@@ -1021,20 +1132,12 @@ impl Panel {
                     .text_color(rgb(FAINT))
                     .child(div().text_color(rgb(PRINT)).child(self.knob(
                         state,
-                        Knob::Time,
+                        knob,
                         "Time".into(),
                         cx,
                     ))),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(under("Width", width))
-                    .child(under("View", view)),
-            )
+            .child(div().flex_1().flex().flex_col().gap(px(10.)).children(switches))
     }
 
     fn trigger(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1085,8 +1188,16 @@ impl Panel {
             },
             cx,
         );
-        let name = print("Scope shows", 12.5).text_color(rgb(FAINT));
-        section().flex_row().items_center().gap(px(10.)).child(name).child(switch.flex_1())
+        let measure = [("Min", 0), ("Max", 1), ("Avg", 2), ("Pp", 3), ("RMS", 4)];
+        let measure = self.setting(state, "Measurement", Setting::Measure, measure, cx);
+        let grid = [("Off", 0), ("Cross", 1), ("Dots", 2), ("On", 3)];
+        let grid = self.setting(state, "Grid on the Scope", Setting::Grid, grid, cx);
+        section()
+            .gap(px(6.))
+            .child(print("Display of the Scope", 13.).font_weight(FontWeight::MEDIUM).pb(px(2.)))
+            .child(row("Shows").child(switch.flex_1()))
+            .child(row("Measures").child(measure.flex_1()))
+            .child(row("Grid").child(grid.flex_1()))
     }
 
     /// The record key and what goes with it.
@@ -1124,30 +1235,46 @@ impl Panel {
             })
             .child(gpui::text!(id = "status", status))
             .on_click(cx.listener(|panel, _, _, cx| panel.toggle_recording(cx)));
-        let run = (!state.original).then(|| {
-            let choices = [("Run", 1), ("Stop", 0)];
-            self.setting(state, "Scope", Setting::Run, choices, cx).flex_1()
+        let run = match self.screen {
+            _ if state.original => None,
+            Screen::Scope => Some(Setting::Run),
+            Screen::Lissajous => Some(Setting::LissajousRun),
+            Screen::Spectrum => Some(Setting::SpectrumRun),
+            _ => None,
+        };
+        let run = run.map(|setting| {
+            self.setting(state, "Scope", setting, [("Run", 1), ("Stop", 0)], cx).flex_1()
         });
         let plays = self.plays(state);
         let save = if plays { "Save this part as .wav (S)" } else { "Save the picture (S)" };
-        div().flex().flex_col().gap(px(10.)).px(px(18.)).pt(px(6.)).pb(px(12.)).child(record).child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .children(run)
-                .child(
-                    small_key("Hold", "Hold the picture", Some(self.held.is_some()))
-                        .when(state.original, |s| s.flex_1())
-                        .tooltip(tip("Keep this picture in the window (H)"))
-                        .on_click(cx.listener(|p, _, _, cx| p.toggle_hold(cx))),
-                )
-                .child(
-                    small_key("Save", if plays { "Save part" } else { "Save picture" }, None)
-                        .when(state.original, |s| s.flex_1())
-                        .tooltip(tip(save))
-                        .on_click(cx.listener(|p, _, _, cx| p.save("wav", cx))),
-                ),
-        )
+        let keys = match self.screen {
+            Screen::Scope => vec![
+                small_key("Hold", "Hold the picture", Some(self.held.is_some()))
+                    .when(state.original, |s| s.flex_1())
+                    .tooltip(tip("Keep this picture in the window (H)"))
+                    .on_click(cx.listener(|p, _, _, cx| p.toggle_hold(cx))),
+                small_key("Save", if plays { "Save part" } else { "Save picture" }, None)
+                    .when(state.original, |s| s.flex_1())
+                    .tooltip(tip(save))
+                    .on_click(cx.listener(|p, _, _, cx| p.save("wav", cx))),
+            ],
+            Screen::Voltmeter => vec![
+                small_key("Reset min and max", "Reset the lowest and the highest", None)
+                    .flex_1()
+                    .on_click(cx.listener(|p, _, _, _| p.feed.ask(Job::ResetVoltmeter))),
+            ],
+            _ => Vec::new(),
+        };
+        let second = run.is_some() || !keys.is_empty();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .px(px(18.))
+            .pt(px(6.))
+            .pb(px(12.))
+            .child(record)
+            .when(second, |s| s.child(div().flex().gap(px(8.)).children(run).children(keys)))
     }
 
     fn controls(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1157,10 +1284,18 @@ impl Panel {
                  Offset and Time.",
             )
         });
-        let (on_the_scope, trigger) = if state.original {
-            (None, None)
+        let controls = if self.screen == Screen::Scope {
+            let mut controls = vec![
+                self.inputs(state, false, cx).into_any_element(),
+                self.time(state, cx).into_any_element(),
+            ];
+            if !state.original {
+                controls.push(self.trigger(state, cx).into_any_element());
+                controls.push(self.on_the_scope(state, cx).into_any_element());
+            }
+            controls
         } else {
-            (Some(self.on_the_scope(state, cx)), Some(self.trigger(state, cx)))
+            self.view_controls(state, cx)
         };
         div()
             .w(px(SIDE))
@@ -1184,10 +1319,7 @@ impl Panel {
                     .when(!state.connected(), |s| s.opacity(0.5))
                     .flex()
                     .flex_col()
-                    .child(self.inputs(state, cx))
-                    .child(self.time(state, cx))
-                    .children(trigger)
-                    .children(on_the_scope)
+                    .children(controls)
                     .children(hint),
             )
     }
@@ -1200,7 +1332,6 @@ impl Panel {
             (true, false) => "In view",
             (true, true) => "Selection",
         };
-        let head = HEAD.map(|name| div().flex_1().text_right().child(name));
         let trace = self.held.as_ref().or(state.trace.as_ref());
         let rows = (0..CHANNELS).filter(|ch| self.shown[*ch]).map(|ch| {
             let measured = if plays {
@@ -1219,43 +1350,9 @@ impl Panel {
                     m.frequency.map_or("-".into(), |f| format!("{f:.1} Hz")),
                 ]
             });
-            let spoken = HEAD.iter().zip(&cells).map(|(name, value)| format!(", {name} {value}"));
-            let spoken = format!("{}{}", INPUTS[ch], spoken.collect::<String>());
-            let cell = |text| div().flex_1().text_right().child(SharedString::from(text));
-            said(("channel", ch), spoken)
-                .flex()
-                .items_center()
-                .h(px(28.))
-                .border_t_1()
-                .border_color(rgb(EDGE))
-                .child(
-                    div()
-                        .w(px(72.))
-                        .flex()
-                        .items_center()
-                        .gap(px(9.))
-                        .child(div().w(px(12.)).h(px(3.)).rounded_full().bg(channel_color(ch)))
-                        .child(INPUTS[ch]),
-                )
-                .children(cells.map(cell))
+            (ch, cells)
         });
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .text_size(px(14.))
-            // The numbers stay together in a wide window.
-            .max_w(px(1100.))
-            .child(
-                div()
-                    .flex()
-                    .pb(px(5.))
-                    .text_size(px(12.5))
-                    .text_color(rgb(FAINT))
-                    .child(div().w(px(72.)).child(of))
-                    .children(head),
-            )
-            .children(rows)
+        table(of, HEAD, rows)
     }
 
     /// The live picture.
@@ -1461,30 +1558,53 @@ impl Render for Panel {
             width: self.value(&state, Setting::Width).max(1) as usize,
             ..self.setup
         };
-        let quiet = self.held.is_some() || take.is_some() && state.connected();
+        let plays = take.is_some();
+        // The other screens do not need the picture of the Scope.
+        let quiet = state.connected() && (plays || self.screen != Screen::Scope)
+            || self.held.is_some() && self.screen == Screen::Scope;
         let message = state.message(&setup).filter(|_| !quiet);
-        let empty = take.is_none() && self.held.is_none() && state.trace.is_none();
+        let empty = !plays
+            && match self.screen {
+                Screen::Scope => self.held.is_none() && state.trace.is_none(),
+                screen => views::measures(screen) && state.readings.is_none(),
+            };
         let (message, hint) = if empty { (message, None) } else { (None, message) };
+        let opens = hint.as_ref().is_some_and(|(_, opens)| *opens);
+        let opener = || {
+            small_key("Open the Scope screen", "Open the Scope screen on the Scope", None)
+                .flex_none()
+                .on_click(cx.listener(|panel, _, _, cx| panel.open(Screen::Scope, cx)))
+        };
+        let message = message.map(|(text, opens)| over_screen(text).children(opens.then(&opener)));
+        let opener = opens.then(opener);
         let gaps = take.as_ref().and_then(|take| missing(&take.timeline()));
         let wrong = self.note.1 || hint.is_some() || gaps.is_some();
-        let notes = [hint.map(String::from), gaps, Some(self.note.0.to_string())];
+        let hint = hint.map(|(text, _)| text.trim_end_matches('.').to_owned());
+        let notes = [hint, gaps, Some(self.note.0.to_string())];
         let notes: Vec<_> = notes.into_iter().flatten().filter(|note| !note.is_empty()).collect();
 
         let content = match &take {
             Some(take) => self.lanes(take, cx).into_any_element(),
-            None => self.live(&state).into_any_element(),
+            None if self.screen == Screen::Scope => self.live(&state).into_any_element(),
+            None => self.view(&state, window, cx),
         };
+        let table = match self.screen {
+            _ if plays => Some(self.measurements(&state).into_any_element()),
+            Screen::Scope => Some(self.measurements(&state).into_any_element()),
+            Screen::Spectrum => self.peaks(&state).map(IntoElement::into_any_element),
+            _ => None,
+        };
+        // States and settings are on the panel itself.
+        let page = !plays && matches!(self.screen, Screen::State | Screen::Settings);
         let screen = div()
             .relative()
             .flex_1()
             .min_h_0()
-            .rounded(px(8.))
-            .overflow_hidden()
-            .border_1()
-            .border_color(rgb(EDGE))
-            .bg(rgb(INK))
+            .when(!page, |s| {
+                s.rounded(px(8.)).overflow_hidden().border_1().border_color(rgb(EDGE)).bg(rgb(INK))
+            })
             .child(content)
-            .children(message.map(over_screen));
+            .children(message);
         let body = div()
             .flex_1()
             .min_h_0()
@@ -1499,16 +1619,23 @@ impl Render for Panel {
                     .px(px(16.))
                     .pt(px(2.))
                     .pb(px(10.))
+                    .child(self.tabs(&state, cx))
                     .child(screen)
                     .children(take.as_ref().map(|take| self.tools(take, cx)))
-                    .child(self.measurements(&state))
+                    .children(table)
                     .child(
                         div()
                             .min_h(px(18.))
                             .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
                             .text_size(px(12.5))
                             .text_color(rgb(if wrong { ORANGE } else { FAINT }))
-                            .child(gpui::text!(id = "note", notes.join(". "))),
+                            .child(
+                                div().min_w_0().child(gpui::text!(id = "note", notes.join(". "))),
+                            )
+                            .children(opener.map(|key| key.text_color(rgb(PRINT)))),
                     ),
             )
             .child(self.controls(&state, cx));
@@ -1535,8 +1662,54 @@ impl Render for Panel {
     }
 }
 
-fn over_screen(message: SharedString) -> impl IntoElement {
-    div().absolute().inset_0().flex().items_center().justify_center().child(
+/// Values of the channels that show, with their names above them.
+fn table<const N: usize>(
+    of: &'static str,
+    head: [&'static str; N],
+    rows: impl Iterator<Item = (usize, [String; N])>,
+) -> gpui::Div {
+    let rows = rows.map(|(ch, cells)| {
+        let spoken = head.iter().zip(&cells).map(|(name, value)| format!(", {name} {value}"));
+        let spoken = format!("{}{}", INPUTS[ch], spoken.collect::<String>());
+        let cell = |text| div().flex_1().text_right().child(SharedString::from(text));
+        said(("channel", ch), spoken)
+            .flex()
+            .items_center()
+            .h(px(28.))
+            .border_t_1()
+            .border_color(rgb(EDGE))
+            .child(
+                div()
+                    .w(px(72.))
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .child(div().w(px(12.)).h(px(3.)).rounded_full().bg(channel_color(ch)))
+                    .child(INPUTS[ch]),
+            )
+            .children(cells.map(cell))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .text_size(px(14.))
+        // The numbers stay together in a wide window.
+        .max_w(px(1100.))
+        .child(
+            div()
+                .flex()
+                .pb(px(5.))
+                .text_size(px(12.5))
+                .text_color(rgb(FAINT))
+                .child(div().w(px(72.)).child(of))
+                .children(head.map(|name| div().flex_1().text_right().child(name))),
+        )
+        .children(rows)
+}
+
+fn over_screen(message: SharedString) -> gpui::Div {
+    div().absolute().inset_0().flex().flex_col().gap(px(12.)).items_center().justify_center().child(
         div()
             .max_w(px(420.))
             .px(px(20.))
@@ -1589,7 +1762,17 @@ fn small_key(
     name: &'static str,
     on: Option<bool>,
 ) -> gpui::Stateful<gpui::Div> {
-    button(label, name, on)
+    numbered_key(label, label, name, on)
+}
+
+/// The same with an `id` of its own, for a label that is there more than once.
+fn numbered_key(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    name: impl Into<SharedString>,
+    on: Option<bool>,
+) -> gpui::Stateful<gpui::Div> {
+    button(id, name, on)
         .flex()
         .justify_center()
         .px(px(11.))
@@ -1758,7 +1941,14 @@ mod tests {
         assert!(places[0] < places[1] && places[1] < places[2], "{places:?}");
         assert_eq!(Knob::Level.place(0, 512), 0.5);
 
+        let figure = |value, steps| Knob::FigureTime.turned(value, steps, 512);
+        assert_eq!([figure(10, 2), figure(60, 1), figure(8000, 1)], [50, 100, 8000]);
+        assert_eq!([Knob::Top.turned(1, -1, 512), Knob::Top.turned(9, 3, 512)], [1, 10]);
+        assert_eq!(Knob::Brightness.turned(98, 1, 512), 100);
+        assert_eq!([1, 10].map(|top| Knob::Top.place(top, 512)), [0., 1.]);
+
         let text = |knob: Knob, value| knob.text(value, 512);
+        assert_eq!((text(Knob::Dim, 0), text(Knob::ScreenSaver, 4)), ("Off".into(), "2m".into()));
         assert_eq!(text(Knob::Level, -50), "-0.05 V");
         assert_eq!(text(Knob::Offset(1), 1500), "1.5 V");
         assert_eq!(
@@ -1794,10 +1984,33 @@ mod tests {
             (Knob::Position, "101"),
             (Knob::Position, "-1"),
             (Knob::Position, "abc"),
+            (Knob::FigureTime, "9"),
+            (Knob::FigureTime, "9s"),
+            (Knob::Top, "0"),
+            (Knob::Top, "11"),
+            (Knob::Brightness, "101"),
+            (Knob::Dim, "3m"),
         ] {
             assert_eq!(typed(knob, wrong), None, "{knob:?} {wrong}");
         }
-        for knob in [Knob::Range(0), Knob::Offset(1), Knob::Time, Knob::Level, Knob::Position] {
+        assert_eq!(typed(Knob::FigureRange(1), "0.5"), Some(5));
+        assert_eq!(typed(Knob::FigureTime, "2s"), Some(2000));
+        assert_eq!((typed(Knob::Top, "5 V"), typed(Knob::Brightness, "40%")), (Some(5), Some(40)));
+        assert_eq!((typed(Knob::Dim, "Off"), typed(Knob::ScreenSaver, "30m")), (Some(0), Some(10)));
+        for knob in [
+            Knob::Range(0),
+            Knob::Offset(1),
+            Knob::Time,
+            Knob::Level,
+            Knob::Position,
+            Knob::FigureRange(0),
+            Knob::FigureOffset(2),
+            Knob::FigureTime,
+            Knob::Top,
+            Knob::Brightness,
+            Knob::Dim,
+            Knob::ScreenSaver,
+        ] {
             let start = knob.start(256);
             assert_eq!(knob.typed(&knob.text(start, 256), 256), Some(start), "{knob:?}");
         }
