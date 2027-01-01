@@ -226,5 +226,6 @@ In all versions:
 
 ## License
 
-MIT, see [LICENSE](LICENSE). `rust/littlefs-rust-core` has its own license, BSD-3-Clause. Neither
+MIT, see [LICENSE](LICENSE). `rust/littlefs-rust-core` has its own license, BSD-3-Clause, and parts of
+`rust/scope-meters` follow code of Arm and Raspberry Pi, see its [NOTICE](rust/scope-meters/NOTICE). None of them
 covers the fonts, pictures and firmware of Erica Synths, which are not in this repository.

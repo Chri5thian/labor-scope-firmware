@@ -11,15 +11,15 @@ without a Scope, with made-up signals.
 
 ## The program
 
-    cargo install labor-scope
+    cargo install --locked labor-scope
     labor-scope --demo          # the window, with made-up signals
     labor-scope watch --demo    # the live view in the terminal
     labor-scope --help
 
-This builds the program on your own computer, which takes some minutes. On Linux the window needs
-[a few packages](https://github.com/Chri5thian/labor-scope-firmware/blob/main/docs/install.md#build-it-yourself) for that. Without the window it does not:
+This builds the program on your own computer, which takes some minutes. On Linux and macOS the window
+needs [a few things](https://github.com/Chri5thian/labor-scope-firmware/blob/main/docs/install.md#build-it-yourself) for that. Without the window it does not:
 
-    cargo install labor-scope --no-default-features
+    cargo install --locked labor-scope --no-default-features
 
 There are also [installers](https://github.com/Chri5thian/labor-scope-firmware/blob/main/docs/install.md) for Windows, macOS and Linux, and
 [instructions](https://github.com/Chri5thian/labor-scope-firmware#what-is-included) for each part.
@@ -48,7 +48,8 @@ There are more programs to start from in
 
 ## Which firmware
 
-The picture and its measurements work with every firmware. Changing settings, recording every sample and the other screens
+The picture and its measurements work with every firmware. New pictures only come while the Scope has its scope screen open
+and runs. Changing settings, recording every sample and the other screens
 need [version 2](https://github.com/Chri5thian/labor-scope-firmware#two-lines-of-firmware), which you build yourself.
 
 ## License

@@ -3,7 +3,7 @@ name = "labor-scope-meters"
 version = "0.1.0"
 edition = "2024"
 description = "What the measuring screens of a Labor Scope calculate"
-license = "MIT"
+license = "MIT AND BSD-3-Clause AND Apache-2.0"
 repository = "https://github.com/Chri5thian/labor-scope-firmware"
 readme = "README.md"
 keywords = ["oscilloscope", "labor-scope", "spectrum", "tuner", "no-std"]
@@ -14,4 +14,4 @@ rust-version = "1.89"
 bench = false
 
 [dependencies]
-scope-protocol = { package = "labor-scope-protocol", version = "0.1", path = "../scope-protocol" }
+scope-protocol = { package = "labor-scope-protocol", version = "=0.1.0", path = "../scope-protocol" }

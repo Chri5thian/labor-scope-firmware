@@ -50,5 +50,5 @@ mod tui;
 #[doc(hidden)]
 pub mod window;
 
-/// What the Scope and the computer say to each other.
-pub use scope_protocol as protocol;
+/// One sample of each channel in millivolts.
+pub use scope_protocol::Frame;

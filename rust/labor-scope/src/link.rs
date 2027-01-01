@@ -41,8 +41,12 @@ fn is_scope(kind: &SerialPortType) -> bool {
 }
 
 /// Where pictures come from.
+#[non_exhaustive]
 pub enum Source {
+    // Parts of the program. They can change in every version.
+    #[doc(hidden)]
     Usb(Link<Box<dyn SerialPort>>),
+    #[doc(hidden)]
     Demo(Box<Demo>),
 }
 
@@ -62,9 +66,9 @@ impl Source {
                     }
                     1 => found.remove(0),
                     _ => {
-                        return Err(io::Error::other(format!(
-                            "More than one Labor Scope found. Choose a port: {}",
-                            found.join(", ")
+                        let found = found.join(", ");
+                        return Err(wrong(format!(
+                            "More than one Labor Scope found. Choose a port: {found}"
                         )));
                     }
                 }
@@ -79,15 +83,19 @@ impl Source {
             } else {
                 "Is another program using the Scope?"
             };
-            io::Error::other(format!("Cannot open {name}. {why} ({e})"))
+            let why = format!("Cannot open {name}. {why} ({e})");
+            io::Error::new(io::Error::from(e).kind(), why)
         })?;
         Ok(Self::Usb(Link::new(port)))
     }
 
+    /// Made-up signals, to try a program without a Scope.
     pub fn demo() -> Self {
         Self::Demo(Box::new(Demo::new()))
     }
 
+    /// The picture on the scope screen. It only changes while the Scope has that screen open and runs:
+    /// [`Self::change`] with `screen=scope` opens it.
     pub fn read(&mut self) -> io::Result<Trace> {
         match self {
             Self::Usb(link) => link.read(),
@@ -105,6 +113,9 @@ impl Source {
 
     /// Changes settings, and gives all as they are then.
     pub fn change(&mut self, changes: &[(Setting, i16)]) -> io::Result<Settings> {
+        if let Some((setting, _)) = changes.iter().find(|(s, _)| !Setting::ALL.contains(s)) {
+            return Err(wrong(format!("There is no {setting:?}: the channels are 0 to 2.")));
+        }
         match self {
             Self::Usb(link) => link.change(changes),
             Self::Demo(demo) => Ok(demo.change(changes)),
@@ -121,6 +132,9 @@ impl Source {
 
     /// Saves the settings of all measuring screens in a state, from 0, instead of what it has.
     pub fn save_state(&mut self, slot: u8) -> io::Result<Settings> {
+        if slot >= STATES {
+            return Err(wrong(format!("There is no state {slot}: they are 0 to {}.", STATES - 1)));
+        }
         match self {
             Self::Usb(link) => link.save_state(slot),
             Self::Demo(demo) => Ok(demo.save_state(slot)),
@@ -499,6 +513,10 @@ fn strange() -> io::Error {
     )
 }
 
+fn wrong(why: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, why)
+}
+
 fn original(what: &str) -> io::Error {
     let why = format!("This Scope has its original firmware, which cannot {what}. Version 2 can.");
     io::Error::new(io::ErrorKind::Unsupported, why)
@@ -626,9 +644,8 @@ impl Demo {
                 Setting::Brightness => (0, 100),
                 Setting::Dim | Setting::ScreenSaver => (0, 10),
                 Setting::NoTrigger => (0, 5),
-                Setting::LissajousTime | Setting::SpectrumMax | Setting::SpectrumBlock => {
-                    (value, value)
-                }
+                // Those with a list of their own above.
+                _ => (value, value),
             };
             self.settings.set(setting, value.clamp(low, high));
             if setting == Setting::Width {

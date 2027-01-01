@@ -80,7 +80,7 @@ impl Trace {
         WIDTHS.into_iter().find(|width| empty(*width)).unwrap_or(COLUMNS)
     }
 
-    /// The Scope sends 16 bits, and cuts off what does not fit.
+    /// The Scope sends 16 bits, and cuts off what does not fit. Panics if the width is above [`COLUMNS`].
     pub fn clipped(&self, channel: usize, setup: &Setup) -> bool {
         let limits = [i16::MIN, i16::MAX];
         self.columns[channel].iter().any(|v| v[..setup.width].iter().any(|v| limits.contains(v)))
@@ -174,6 +174,7 @@ pub struct Measured {
 const NOISE: f64 = 0.1;
 
 impl Measured {
+    /// Of a channel, from 0. Panics if the width is above [`COLUMNS`].
     pub fn new(trace: &Trace, channel: usize, setup: &Setup) -> Self {
         let clipped = trace.clipped(channel, setup);
         Self::of(trace.volts(channel, setup), setup.seconds_per_column(), clipped)

@@ -11,7 +11,7 @@ use scope_protocol::Frame;
 
 use crate::{
     link::{Batch, Source},
-    trace::{CHANNELS, SAMPLE_RATE, Setup, Trace},
+    trace::{CHANNELS, SAMPLE_RATE, Setup, Trace, WIDTHS},
 };
 
 /// Creates `path`. Does not replace a file unless `overwrite` is set.
@@ -31,8 +31,16 @@ fn is_wav(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav"))
 }
 
+/// Before there is a file, as this would stop halfway.
+fn check(setup: &Setup) -> io::Result<()> {
+    let right = WIDTHS.contains(&setup.width) && setup.time_ms > 0;
+    let why = "The width is 128, 256 or 512 columns, and the time at least 1 ms.";
+    right.then_some(()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, why))
+}
+
 /// Saves one picture: WAV when the name ends in .wav, otherwise CSV.
 pub fn save(path: &Path, trace: &Trace, setup: &Setup, overwrite: bool) -> io::Result<()> {
+    check(setup)?;
     let mut out = create(path, overwrite)?;
     if is_wav(path) {
         write_wav(&mut out, trace, setup)?;
@@ -85,6 +93,7 @@ impl Recorder {
                  recording cannot be a WAV file. Use .csv, or save one picture as .wav.",
             ));
         }
+        check(&setup)?;
         let mut out = create(path, overwrite)?;
         write_header(&mut out)?;
         out.flush()?;
