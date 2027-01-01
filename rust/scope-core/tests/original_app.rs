@@ -234,7 +234,7 @@ fn replay(name: &str) {
         assert_eq!((app.overlay.current() as u8, t.u8()), (1, 1));
         t.u8();
 
-        let (mut usb, mut last_frame) = (VecDeque::new(), 0);
+        let (mut usb, mut last_frame, mut first) = (VecDeque::new(), 0, true);
         while t.u8() == 1 {
             let time = t.u32();
             for _ in 0..t.u16() {
@@ -272,7 +272,9 @@ fn replay(name: &str) {
                 let out = app.frame(&mut disk, time);
                 let mut log = log.borrow_mut();
                 log.extend(out.leds.map(|(a, b)| Out::Leds(a.into(), b.into())));
-                log.extend(out.contrast.map(Out::Contrast));
+                // Fixed: the original does not send a brightness of 0 at the start.
+                log.extend(out.contrast.filter(|&v| v != 0 || !first).map(Out::Contrast));
+                first = false;
                 log.push(Out::Picture);
             }
             for byte in serial {

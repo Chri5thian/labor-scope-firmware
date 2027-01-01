@@ -98,6 +98,8 @@ every byte that it writes to the flash.
 
 ## Known differences from the original
 
+- Brightness 0 also works after a restart. The original saves it, but leaves the display bright until
+  the setting changes. Fixed after the tag `exact-copy`.
 - Scope screen, zoomed out or scrolled as far as possible: the original can read past its
   measurements and then draws random spikes from other variables. This version does not.
 - Scope screen, stopped at a fine Time setting above 10 and then set to a preset: the original reads

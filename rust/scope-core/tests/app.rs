@@ -126,6 +126,20 @@ fn settings_are_saved_when_the_screen_closes_and_only_if_they_changed() {
     assert_eq!(d.disk.writes, 2);
 }
 
+/// The original sends nothing for 0, so the display stays bright until the setting changes.
+#[test]
+fn brightness_at_the_start() {
+    for brightness in [0, 1, 70, 100] {
+        let mut file = START.to_vec();
+        file[4] = brightness;
+        let mut disk = disk([("settings", file)]);
+        let mut app = Box::new(App::new());
+        app.start(&mut disk, 4, 0);
+        let sent = [11, 22, 33].map(|time| app.frame(&mut disk, time).contrast);
+        assert_eq!(sent, [Some(brightness), None, None]);
+    }
+}
+
 /// Without a settings file the captured screen is 512 columns wide, with one it is 128.
 /// The original would read past its tables.
 #[test]

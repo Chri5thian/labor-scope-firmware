@@ -200,7 +200,7 @@ impl Overlay {
         if after(settings.screen_saver_after()) && self.current != Screen::ScreenSaver {
             self.push(Screen::ScreenSaver);
         }
-        let changed = brightness != self.brightness.unwrap_or(0);
+        let changed = self.brightness != Some(brightness);
         self.brightness = Some(brightness);
         changed.then_some(brightness)
     }
