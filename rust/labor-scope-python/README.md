@@ -3,8 +3,9 @@
 Reads and records the three channels of a Labor Scope over USB, and changes its settings. Needs
 Python 3.10 or later and, to build it, Rust.
 
-**New to this? [docs/python.md](../../docs/python.md)** tells step by step how to install it and try it without a Scope, and
-explains every function, setting and error. There are small programs to start from in [examples](examples).
+**New to this?** First [install it](../../docs/install.md#python). Then
+[docs/python.md](../../docs/python.md) shows the first steps, also without a Scope, and explains
+every function, setting and error. There are small programs to start from in [examples](examples).
 
 ```python
 from labor_scope import Scope, find

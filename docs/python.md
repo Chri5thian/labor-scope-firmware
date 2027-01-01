@@ -46,80 +46,10 @@ their settings, but it does not read the numbers on those screens. Calculate the
 
 ## Install
 
-### 1. Install Python
+[Install, Python](install.md#python) tells step by step how to install Python and the library.
 
-You need Python 3.10 or later. Get it from [python.org](https://www.python.org/downloads/) or, on Linux, from
-your system. Check it in a terminal (on Windows: PowerShell):
-
-| Windows | macOS and Linux |
-|---|---|
-| `py --version` | `python3 --version` |
-
-On Debian and Ubuntu also install `python3-venv`.
-
-### 2. Make a place for your own programs
-
-Make a new folder, for example `scope-programs`, and open a terminal in it. This makes a Python of its own in that
-folder, so that nothing else on your computer changes:
-
-| Windows | macOS and Linux |
-|---|---|
-| `py -m venv .venv` | `python3 -m venv .venv` |
-
-**From here on this page just says `python`. Type `.venv\Scripts\python` on Windows and `.venv/bin/python` on
-macOS and Linux instead.**
-
-### 3. Install the library
-
-There are two ways. Both also install numpy, which the library needs.
-
-**With a file that GitHub has built.** You need a GitHub account, and nothing else.
-
-1. Sign in on GitHub, open [Actions](https://github.com/Chri5thian/labor-scope-firmware/actions), and then the newest
-   run with a green mark.
-2. At the bottom, under Artifacts, take the one for your computer:
-
-   | Your computer | Artifact |
-   |---|---|
-   | Windows | `python-windows-latest` |
-   | Linux on an Intel or AMD processor | `python-ubuntu-22.04` |
-   | Linux on an ARM processor | `python-ubuntu-22.04-arm` |
-   | Mac with Apple silicon (M1 and later) | `python-macos-latest` |
-
-3. Unpack the ZIP file. It has one file that ends in `.whl`.
-4. Install that, with your own path: `python -m pip install path/to/the-file.whl`
-
-One file works for all versions of Python from 3.10 on. Those for Linux are made on Ubuntu 22.04. If one does not install
-or start on an older Linux or on a Mac with an Intel processor, build it yourself. Once there is a release, the same
-files are also on the [releases](https://github.com/Chri5thian/labor-scope-firmware/releases) page.
-
-**Or build it yourself.** This takes a few minutes the first time.
-
-1. Install the build tools of your system:
-   - Windows: the "Desktop development with C++" part of the Visual Studio Build Tools. The installer of Rust offers to
-     install them.
-   - macOS: `xcode-select --install`
-   - Debian and Ubuntu: `sudo apt install build-essential`
-2. Install [Rust](https://rustup.rs). If you have it already: `rustup update`. Open a new terminal, and check it with
-   `cargo --version`.
-3. Get the source: on the [page of this project](https://github.com/Chri5thian/labor-scope-firmware), the green button
-   Code, then Download ZIP. Unpack it. Or use git.
-4. Back in your own folder, install the library from `rust/labor-scope-python` in that source, with your own path:
-   `python -m pip install path/to/rust/labor-scope-python`
-
-To get a newer version later, get the file or the source again and repeat the `pip install` line.
-
-### 4. Check it
-
-    python -c "from labor_scope import Scope; print(Scope(demo=True).read().measure()[0])"
-
-This measures a made-up sine wave:
-
-```text
-Measurement(min=-4.026, max=4.027, peak_to_peak=8.053, mean=-0.006, rms=2.885, frequency=440.000, clipped=False)
-```
-
-The voltages can differ a little each time.
+**This page just says `python`. Type `.venv\Scripts\python` on Windows and `.venv/bin/python` on macOS and Linux instead**,
+in the folder that you made there.
 
 ## First steps without a Scope
 
@@ -711,11 +641,11 @@ better and ignores them.
 
 | What you see | What to do |
 |---|---|
-| `cargo` or `rustc` is not found | Install Rust (step 3), and open a new terminal. |
-| `linker link.exe not found` on Windows | Install the C++ build tools of step 3. |
-| `linker cc not found` on macOS or Linux | Install the build tools of step 3. |
+| `cargo` or `rustc` is not found | [Install Rust](install.md#python), and open a new terminal. |
+| `linker link.exe not found` on Windows | Install the C++ [build tools](install.md#python). |
+| `linker cc not found` on macOS or Linux | Install the [build tools](install.md#python). |
 | The Rust code does not compile | Your Rust may be too old: `rustup update`. |
-| `No module named 'labor_scope'` | You started another Python. Use the one in `.venv`, see step 2. |
+| `No module named 'labor_scope'` | You started another Python. Use the one in `.venv`, see [Install](#install). |
 
 **While connecting**
 

@@ -1,7 +1,7 @@
 # Install the program
 
 This installs the computer program: the window, the terminal view, the command line and the MCP server. It
-changes nothing on the Scope. For Python, see the [library](python.md#install).
+changes nothing on the Scope. The Python library is not in it: see [Python](#python).
 
 **There is no published release yet.** Until there is one, the links and the one-line commands below do not
 work: take the same files from the [pipeline](#before-there-is-a-release), or
@@ -59,7 +59,8 @@ sudo apt install ./labor-scope-linux-x64.deb
 It needs Ubuntu 22.04, Debian 12 or newer. It puts Labor Scope in the menu, and lets you open the port of the
 Scope without more settings. To remove it: `sudo apt remove labor-scope`.
 
-On any Linux, for you only and without `sudo`:
+On another Linux, or for you only and without `sudo`. This needs glibc 2.35, so a system from 2022 or newer, and
+not Alpine:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.sh | sh
@@ -70,10 +71,80 @@ That one does not touch the system, so you may have to add yourself to the group
 `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0`. Without them it installs the version without the window, also
 as `labor-scope`. To remove it: `rm ~/.local/bin/labor-scope`.
 
+## Python
+
+The library `labor_scope` is a package of its own. It does not need the program, and the program does not need it.
+
+1. **Install Python** 3.10 or newer, from [python.org](https://www.python.org/downloads/) or, on Linux, from your system.
+   On Debian and Ubuntu also install `python3-venv`.
+2. **Make a place for your own programs.** Make a new folder, for example `scope-programs`, and open a terminal in it (on
+   Windows: PowerShell). This makes a Python of its own in that folder, so that nothing else on your computer changes:
+
+   | Windows | macOS and Linux |
+   |---|---|
+   | `py -m venv .venv` | `python3 -m venv .venv` |
+
+   **From here on, where it just says `python`, type `.venv\Scripts\python` on Windows and `.venv/bin/python` on macOS
+   and Linux.**
+3. **Install the library**, in one of the two ways below. Both also install numpy, which it needs.
+4. **See whether it works**, without a Scope:
+
+   ```sh
+   python -c "from labor_scope import Scope; print(Scope(demo=True).read().measure()[0])"
+   ```
+
+   This measures a made-up sine wave. The voltages can differ a little each time:
+
+   ```text
+   Measurement(min=-4.026, max=4.027, peak_to_peak=8.053, mean=-0.006, rms=2.885, frequency=440.000, clipped=False)
+   ```
+
+Then go on with [the Python library](python.md).
+
+**A ready package.** Take the `.whl` file for your system from the release, or as [below](#before-there-is-a-release)
+from the artifacts that start with `python-`, and install it with its whole name, and its folder in front if it is in
+another one:
+
+| System | File |
+|---|---|
+| Windows | `labor_scope-2.0.0-cp310-abi3-win_amd64.whl` |
+| macOS with Apple silicon | `labor_scope-2.0.0-cp310-abi3-macosx_11_0_arm64.whl` |
+| Linux x64 | `labor_scope-2.0.0-cp310-abi3-linux_x86_64.whl` |
+| Linux arm64 | `labor_scope-2.0.0-cp310-abi3-linux_aarch64.whl` |
+
+```sh
+python -m pip install labor_scope-2.0.0-cp310-abi3-win_amd64.whl
+```
+
+`cp310-abi3` means that it works with Python 3.10 and everything after it. Those for Linux are made on Ubuntu 22.04: for an
+older system, take the source.
+
+**From the source**, for any system, also a Mac with Intel. It takes a few minutes. You need Git, [Rust](https://rustup.rs)
+(if you have it already: `rustup update`) and the build tools of your system:
+
+- Windows: the "Desktop development with C++" part of the Visual Studio Build Tools. The installer of Rust offers to
+  install them.
+- macOS: `xcode-select --install`
+- Debian and Ubuntu: `sudo apt install build-essential`
+
+Open a new terminal after that, and type:
+
+```sh
+python -m pip install "labor-scope @ git+https://github.com/Chri5thian/labor-scope-firmware#subdirectory=rust/labor-scope-python"
+```
+
+If you have the source on your computer already, give its folder instead:
+`python -m pip install path/to/rust/labor-scope-python`.
+
+It is not on PyPI, so do not use `pip install labor-scope`: that would be a package of somebody else, if there is one. To
+get a newer version, install it again with `--force-reinstall` behind `install`. To remove it:
+`python -m pip uninstall labor-scope`.
+
 ## About the one-line commands
 
 They download the newest release from GitHub, check its checksum, and install it. Nothing is installed if the
-checksum is wrong. Run them again to update. You can read them first:
+checksum is wrong. Run them again to update. On Windows, close Labor Scope first, and AI assistants that use
+it. You can read them first:
 [install.sh](../install.sh) and [install.ps1](../install.ps1). For another version or folder:
 
 ```sh
@@ -104,6 +175,8 @@ GitHub builds all these files with every change. This needs a GitHub account:
    mark.
 2. At the bottom, under Artifacts, take `program-windows-x64`, `program-macos`, `program-linux-x64` or
    `program-linux-arm64`.
+   For Python: `python-windows-latest`, `python-macos-latest`, `python-ubuntu-22.04` or
+   `python-ubuntu-22.04-arm`.
 3. Unpack it. The installer is in it, and the program itself in a `.zip` or `.tar.gz`, which also works
    without installing. On a Mac that one needs this first, in its folder:
    `xattr -d com.apple.quarantine labor-scope`. The one for Linux also has `labor-scope-terminal`, the version without

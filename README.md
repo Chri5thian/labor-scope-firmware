@@ -22,8 +22,8 @@ the original firmware, and without a Scope, with made-up signals.
 | Firmware version 2 | Lets the computer show and control all screens, and get every sample | It replaces the original | [On the Scope](#on-the-scope) |
 | Firmware version 1 | Stays close to the original | It replaces the original | [Two lines of firmware](#two-lines-of-firmware) |
 
-The first four are one program, `labor-scope`, for Windows, Linux and macOS. The Python library is installed
-separately.
+The first four are one program, `labor-scope`, for Windows, Linux and macOS. The Python library is a
+package of its own: [install it here](docs/install.md#python).
 
 Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md).
 

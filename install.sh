@@ -27,8 +27,13 @@ main() {
     from=${LABOR_SCOPE_FROM:-$from}
     to=${LABOR_SCOPE_DIR:-$HOME/.local/bin}
 
-    new=$(mktemp -d)
-    trap 'rm -rf "$new"' EXIT
+    [ ! -d "$to/labor-scope" ] || fail "$to/labor-scope is a folder. Choose another one with LABOR_SCOPE_DIR."
+    # Not in /tmp, where some computers start no programs.
+    made=
+    [ -d "$to" ] || made=$to
+    mkdir -p "$to"
+    new=$(mktemp -d "$to/.labor-scope.XXXXXX")
+    trap 'rm -rf "$new"; [ -z "$made" ] || rmdir "$made" 2> /dev/null || true' EXIT
     echo "Downloading $file"
     curl -fsSL "$from/$file" -o "$new/$file" || fail "could not download $from/$file"
     curl -fsSL "$from/SHA256SUMS" -o "$new/SHA256SUMS" || fail "could not download the checksums"
@@ -39,20 +44,22 @@ main() {
         found=$(shasum -a 256 "$new/$file" | cut -d ' ' -f 1)
     fi
     [ -n "$sum" ] && [ "$sum" = "$found" ] || fail "the checksum is wrong. Nothing was installed."
-    tar -xzf "$new/$file" -C "$new"
+    # o: for root, it stays the owner.
+    tar -xzof "$new/$file" -C "$new"
 
     program=$new/labor-scope
     if ! "$program" --version > /dev/null 2>&1 && [ -f "$new/labor-scope-terminal" ]; then
+        program=$new/labor-scope-terminal
+        "$program" --version > /dev/null ||
+            fail "the program does not start here. It needs glibc 2.35: Ubuntu 22.04, Debian 12 or newer."
         echo "This computer misses the libraries for the window: libxcb1, libxkbcommon0 and"
         echo "libxkbcommon-x11-0. Installing the version without the window."
-        program=$new/labor-scope-terminal
     fi
     "$program" --version > /dev/null || fail "the program does not start on this computer."
-    mkdir -p "$to"
-    # Next to it and then in its place, so that one that is running goes on.
-    cp "$program" "$to/labor-scope.new"
-    chmod 755 "$to/labor-scope.new"
-    mv -f "$to/labor-scope.new" "$to/labor-scope"
+    chmod 755 "$program"
+    # In its place at once, so that one that is running goes on.
+    mv -f "$program" "$to/labor-scope"
+    made=
 
     echo "Installed $("$to/labor-scope" --version) in $to"
     case ":$PATH:" in
