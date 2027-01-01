@@ -164,6 +164,8 @@ pub struct Settings {
 impl Settings {
     /// Start of the answer. The last byte is for its layout.
     const START: [u8; 4] = *b"LS5\x01";
+    /// Its end, so that it cannot be a picture of the original firmware by chance.
+    const END: [u8; 4] = *b"5SL\x01";
 
     pub fn new(value: impl FnMut(Setting) -> i16, picture: Picture) -> Self {
         Self { values: Setting::ALL.map(value), picture }
@@ -182,6 +184,7 @@ impl Settings {
         let mut out = [0; PART];
         out[..4].copy_from_slice(&Self::START);
         out[4..8].copy_from_slice(&count.to_le_bytes());
+        out[PART - 4..].copy_from_slice(&Self::END);
         let picture = [time, width].into_iter().chain(ranges).chain(offsets);
         let values = picture.chain(self.values);
         for (to, value) in out[8..].as_chunks_mut().0.iter_mut().zip(values) {
@@ -196,7 +199,7 @@ impl Settings {
         let (&count, rest) = rest.split_first_chunk()?;
         let mut numbers = rest.as_chunks().0.iter().map(|&two| i16::from_le_bytes(two));
         let mut next = || numbers.next().unwrap_or(0);
-        (start == Self::START).then(|| {
+        (start == Self::START && rest.ends_with(&Self::END)).then(|| {
             let (time, width) = (next(), next());
             let (ranges, offsets) = ([0; CHANNELS].map(|_| next()), [0; CHANNELS].map(|_| next()));
             let count = u32::from_le_bytes(count);
@@ -206,15 +209,15 @@ impl Settings {
     }
 }
 
-/// Samples in a row, 48048 a second, as they are at the inputs: after the calibration and the AC
-/// coupling, and before range and offset.
+/// Samples in a row, 48048 a second, as they are at the inputs: after the calibration, and before AC
+/// coupling, range and offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Samples {
     /// Number of the first one. If it is not the next one, the computer was too slow and the
     /// Scope had no room for those between.
     pub first: u32,
-    /// Goes up when the Scope itself missed samples, as it does while it saves a file. How many is
-    /// not known.
+    /// Goes up when the Scope itself missed samples just before these, as it does while it saves a
+    /// file. How many is not known.
     pub gaps: u16,
     /// Samples that wait in the Scope after these.
     pub waiting: u16,

@@ -184,7 +184,9 @@ def results(path):
         elif word[0] == "P":
             usb += bytes.fromhex(word[1]) if len(word) > 1 else b""
             if len(usb) >= 768:
-                runs[-1][-1].append(("usb", usb[:768]))
+                # New: the original does not answer the requests that these are for.
+                if usb[:4] != b"LS5\1" and usb[:2] != b"S\1":
+                    runs[-1][-1].append(("usb", usb[:768]))
                 usb = usb[768:]
         elif word[:2] == ["ROM", "RB"]:
             runs[-1][-1].append(("restart",))

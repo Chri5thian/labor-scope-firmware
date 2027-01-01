@@ -265,10 +265,27 @@ impl Tape {
         self.out.flush()
     }
 
+    /// Keeps what is in the file, also if the disk is full.
     pub fn finish(mut self) -> io::Result<Taped> {
-        self.flush()?;
-        Ok(self.done)
+        let Err(why) = self.flush() else { return Ok(self.done) };
+        if self.wav {
+            self.done.samples = repair_wav(&mut self.out.into_parts().0)?;
+        }
+        Err(io::Error::new(why.kind(), format!("{why} {}", saved(self.done))))
     }
+}
+
+fn saved(done: Taped) -> String {
+    format!("The first {:.1} seconds are saved.", done.seconds())
+}
+
+/// Writes the sizes again, for as many whole samples as there are. Gives their number.
+fn repair_wav(file: &mut File) -> io::Result<u64> {
+    let frames = file.metadata()?.len().saturating_sub(WAV_HEADER as u64) / FRAME as u64;
+    file.set_len(WAV_HEADER as u64 + frames * FRAME as u64)?;
+    file.seek(SeekFrom::Start(0))?;
+    write_wav_header(file, SAMPLE_RATE, frames as u32)?;
+    Ok(frames)
 }
 
 fn write_wav_frame(out: &mut impl Write, frame: Frame) -> io::Result<()> {
@@ -290,6 +307,10 @@ pub fn tape(
     }
     // Before the file, so that a silent Scope does not leave an empty one.
     source.start_recording()?;
+    if stop(Taped::default()) {
+        source.stop_recording().ok();
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Stopped before the recording."));
+    }
     let mut tape = Tape::create(path, overwrite).inspect_err(|_| {
         source.stop_recording().ok();
     })?;
@@ -307,9 +328,7 @@ pub fn tape(
     // What was recorded counts, also if the Scope is gone by now.
     source.stop_recording().ok();
     let done = tape.finish()?;
-    result.map(|()| done).map_err(|e| {
-        io::Error::new(e.kind(), format!("{e} The first {:.1} seconds are saved.", done.seconds()))
-    })
+    result.map(|()| done).map_err(|e| io::Error::new(e.kind(), format!("{e} {}", saved(done))))
 }
 
 /// Whether a signal is larger than the Range setting allows.
@@ -407,4 +426,26 @@ fn write_wav(out: &mut impl Write, trace: &Trace, setup: &Setup) -> io::Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As after a full disk: old sizes, and half a sample at the end.
+    #[test]
+    fn a_broken_wav_file_is_repaired() {
+        let name = format!("labor-scope-repair-{}.wav", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let mut tape = Tape::create(&path, true).unwrap();
+        tape.add(&Batch { frames: vec![[1000, 0, 0]; 10], lost: 0, gap: false }).unwrap();
+        tape.out.write_all(&[0; 7]).unwrap();
+        let mut file = tape.out.into_inner().unwrap();
+        assert_eq!(repair_wav(&mut file).unwrap(), 10);
+        drop(file);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!((bytes.len(), &bytes[40..44]), (44 + 120, &120_u32.to_le_bytes()[..]));
+        assert_eq!(bytes[44..48], 0.1_f32.to_le_bytes());
+    }
 }

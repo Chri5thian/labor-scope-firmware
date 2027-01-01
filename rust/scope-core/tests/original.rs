@@ -166,7 +166,11 @@ fn input() {
         }
         for i in 0..n {
             let raw = std::array::from_fn(|_| t.u16());
-            assert_eq!(input.frame(raw, allow_ac), t.frame(), "scenario {scenario}, sample {i}");
+            assert_eq!(
+                input.couple(input.volts(raw), allow_ac),
+                t.frame(),
+                "scenario {scenario}, sample {i}"
+            );
         }
     }
     t.end();

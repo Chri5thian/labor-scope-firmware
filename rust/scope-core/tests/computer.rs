@@ -37,6 +37,9 @@ struct Scope {
     now: u32,
     /// Samples per request.
     speed: u32,
+    /// Requests so far, and after how many the cable goes.
+    sent: usize,
+    last: usize,
 }
 
 impl Scope {
@@ -51,7 +54,15 @@ impl Scope {
         app.event(Some(scope_core::menu::Event::Click), &mut NoFiles, 2612);
         app.frame(&mut NoFiles, 2630);
         assert_eq!(app.overlay.current(), scope_core::menu::Screen::Scope);
-        let mut scope = Self { app, out: VecDeque::new(), signal, now: 0, speed: 35 };
+        let mut scope = Self {
+            app,
+            out: VecDeque::new(),
+            signal,
+            now: 0,
+            speed: 35,
+            sent: 0,
+            last: usize::MAX,
+        };
         scope.run(60_000);
         scope
     }
@@ -83,11 +94,15 @@ impl Usb {
 impl Write for Usb {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let mut scope = self.0.borrow_mut();
+        if scope.sent >= scope.last {
+            return Err(io::Error::other("Unplugged."));
+        }
         scope.app.usb_request(bytes.try_into().unwrap());
         let part = scope.app.usb_part();
         scope.out.extend(part.into_iter().flatten());
         let samples = scope.speed;
         scope.run(samples);
+        scope.sent += 1;
         Ok(bytes.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -225,7 +240,14 @@ fn a_slow_computer_knows_what_is_missing() {
     let lost = timeline.gaps[0].lost.unwrap() as usize;
     // What comes in while the computer fetches the old ones is missing too.
     assert!((15_000..26_000).contains(&lost), "{lost}");
-    scope.0.borrow_mut().app.stream.gap();
+    {
+        // With samples still waiting before and after it.
+        let mut scope = scope.0.borrow_mut();
+        scope.run(700);
+        scope.app.stream.gap();
+        scope.now += 500;
+        scope.run(700);
+    }
     while timeline.len() < 70_000 {
         timeline.add(&link.samples().unwrap());
     }
@@ -236,7 +258,48 @@ fn a_slow_computer_knows_what_is_missing() {
     let start = step(timeline.frames()[0][0]);
     let filled = timeline.gaps[0].at - lost..timeline.gaps[0].at;
     for (i, frame) in timeline.frames().iter().enumerate().filter(|(i, _)| !filled.contains(i)) {
-        let off = (step(frame[0]) - start - i as i32).rem_euclid(2000);
+        // Exactly from the gap on they are later.
+        let skipped = if i >= timeline.gaps[1].at { 500 } else { 0 };
+        let off = (step(frame[0]) - start - skipped - i as i32).rem_euclid(2000);
         assert!([0, 1, 1999].contains(&off), "sample {i} is {off} away");
     }
+}
+
+#[test]
+fn a_lost_cable_costs_nothing_that_was_received() {
+    let scope = Usb::new(sines);
+    let mut link = scope.link();
+    link.start_recording().unwrap();
+    {
+        let mut scope = scope.0.borrow_mut();
+        scope.run(5000);
+        scope.last = scope.sent + 10;
+    }
+    assert_eq!(link.samples().unwrap().frames.len(), 10 * 126);
+    assert_eq!(link.samples().unwrap_err().to_string(), "Unplugged.");
+}
+
+#[test]
+fn a_restart_is_no_gap() {
+    let scope = Usb::new(sines);
+    let mut link = scope.link();
+    link.start_recording().unwrap();
+    while link.samples().unwrap().frames.is_empty() {}
+    let fresh = Scope::new(sines);
+    scope.0.borrow_mut().app = fresh.app;
+    assert_eq!(link.samples().unwrap_err().to_string(), "The Scope has restarted.");
+}
+
+/// The screen and the coupling of the Scope do not change a recording.
+#[test]
+fn records_volts_as_they_are() {
+    let scope = Usb::new(|_| [5.0, -2.0, 0.0]);
+    let mut link = scope.link();
+    link.change(&parse("coupling=ac").unwrap()).unwrap();
+    link.start_recording().unwrap();
+    let mut timeline = Timeline::default();
+    while timeline.len() < 20_000 {
+        timeline.add(&link.samples().unwrap());
+    }
+    assert_eq!(timeline.extremes(0, 0..timeline.len()), Some((5000, 5000)));
 }

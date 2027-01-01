@@ -105,7 +105,7 @@ impl Settings {
         let known = WIDTHS.iter().position(|&width| width as i16 == columns);
         if let Some(known) = known.filter(|_| columns != scope.width as i16) {
             self.0[i] = known as u8;
-            self.apply_item(Item::ScopeWidth, scope);
+            scope.set_width(WIDTHS[known]);
         }
     }
 

@@ -11,7 +11,7 @@
 //! event (all with the same time), [`App::frame`] if the last one is more than 10 ms ago, and
 //! [`App::serial`] for the bytes that came in, at most 255.
 
-use scope_protocol::{Request as UsbRequest, Setting, Settings as UsbSettings};
+use scope_protocol::{Picture, Request as UsbRequest, Setting, Settings as UsbSettings};
 
 use crate::{
     CHANNELS, SAMPLE_RATE,
@@ -144,6 +144,7 @@ pub struct App {
     part: usize,
     /// The captured screens as the computer asked to hold them, if it did.
     held: Columns,
+    held_picture: Option<Picture>,
     holds: bool,
     /// The computer asked for the settings, or for samples.
     asked_settings: bool,
@@ -188,6 +189,7 @@ impl App {
             asked: false,
             part: PARTS,
             held: [[0; _]; _],
+            held_picture: None,
             holds: false,
             asked_settings: false,
             asked_samples: false,
@@ -226,8 +228,9 @@ impl App {
     /// Takes one ADC value per channel, 48000 times a second.
     pub fn sample(&mut self, raw: [u16; CHANNELS]) {
         let screen = self.overlay.current();
-        let frame = self.input.frame(raw, screen != Screen::Voltmeter);
-        self.stream.push(frame);
+        let volts = self.input.volts(raw);
+        self.stream.push(volts);
+        let frame = self.input.couple(volts, screen != Screen::Voltmeter);
         match screen {
             Screen::Scope => self.scope.push(frame),
             Screen::Lissajous => self.lissajous.push(frame),
@@ -433,9 +436,13 @@ impl App {
             Some(UsbRequest::Settings) => self.asked_settings = true,
             Some(UsbRequest::Hold) => {
                 self.held = *self.scope_view.columns();
-                (self.asked_settings, self.part, self.holds) = (true, 0, true);
+                self.held_picture = Some(self.scope_view.picture());
+                (self.asked_settings, self.asked) = (true, false);
+                (self.part, self.holds) = (0, true);
             }
             Some(UsbRequest::Change(setting, value)) => {
+                // A finished screen still belongs to the old settings.
+                self.update();
                 if setting == Setting::Width {
                     self.settings.set_width(value, &mut self.scope);
                     self.scope_view.follow_width(&self.scope);
@@ -461,7 +468,9 @@ impl App {
     pub fn usb_part(&mut self) -> Option<[u8; PART]> {
         if core::mem::take(&mut self.asked_settings) {
             let value = |setting| self.scope_view.setting(setting, &self.scope, &self.input.ac);
-            return Some(UsbSettings::new(value, self.scope_view.picture()).to_bytes());
+            // A new picture can have come in since it was held.
+            let picture = self.held_picture.take().unwrap_or(self.scope_view.picture());
+            return Some(UsbSettings::new(value, picture).to_bytes());
         }
         if core::mem::take(&mut self.asked_samples) {
             return Some(self.stream.take().to_bytes());

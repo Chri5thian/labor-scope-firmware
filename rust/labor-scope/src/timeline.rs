@@ -61,10 +61,9 @@ impl Timeline {
                 self.push(last);
             }
         }
-        let lost = (batch.lost > 0).then_some(batch.lost);
-        if batch.gap || lost.is_some() {
-            self.gaps.push(Gap { at: self.len(), lost });
-        }
+        let lost = (batch.lost > 0).then_some(Some(batch.lost));
+        let gaps = lost.into_iter().chain(batch.gap.then_some(None));
+        self.gaps.extend(gaps.map(|lost| Gap { at: self.frames.len(), lost }));
         batch.frames.iter().for_each(|&frame| self.push(frame));
     }
 
@@ -143,7 +142,7 @@ mod tests {
     fn missing_samples_keep_the_time_right() {
         let mut timeline = Timeline::default();
         timeline.add(&batch(vec![[1, 2, 3]; 10], 0, false));
-        timeline.add(&batch(vec![[9; 3]; 5], 300, true));
+        timeline.add(&batch(vec![[9; 3]; 5], 300, false));
         timeline.add(&batch(vec![[8; 3]; 5], 0, true));
         assert_eq!(timeline.len(), 320);
         assert_eq!(timeline.frames()[309..311], [[1, 2, 3], [9; 3]]);

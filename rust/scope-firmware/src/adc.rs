@@ -17,11 +17,8 @@ pub type Samples = Consumer<'static, [u16; 3]>;
 static mut LATEST: [u16; 3] = [0; 3];
 static mut QUEUE: Option<Producer<'static, [u16; 3]>> = None;
 static MISSED: AtomicBool = AtomicBool::new(false);
-
-/// Whether there are samples missing since the last call.
-pub fn missed() -> bool {
-    MISSED.swap(false, Ordering::Relaxed)
-}
+/// In the queue where samples are missing. The ADC itself has 12 bits.
+pub const GAP: [u16; 3] = [u16::MAX; 3];
 
 pub struct Adc {
     adc: pac::ADC,
@@ -98,6 +95,8 @@ impl Adc {
         // the channel again, and then the original waits here forever.
         let irq = pac::Interrupt::DMA_IRQ_2;
         NVIC::mask(irq);
+        cortex_m::asm::dsb();
+        cortex_m::asm::isb();
         // SAFETY: Bit 0 is the channel of this module. The interrupt was on before.
         unsafe {
             dma().chan_abort().write(|w| w.bits(1));
@@ -152,6 +151,12 @@ fn DMA_IRQ_2() {
         let queue = &raw mut QUEUE;
         if let Some(queue) = &mut *queue {
             // A full queue means that the program is far behind: the newest values are lost.
+            if MISSED.load(Ordering::Relaxed) {
+                if queue.enqueue(GAP).is_err() {
+                    return;
+                }
+                MISSED.store(false, Ordering::Relaxed);
+            }
             if queue.enqueue(raw).is_err() {
                 MISSED.store(true, Ordering::Relaxed);
             }

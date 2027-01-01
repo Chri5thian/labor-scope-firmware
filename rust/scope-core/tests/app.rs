@@ -674,3 +674,35 @@ fn a_wider_screen_is_right_at_once() {
     d.change(Setting::Width, 256);
     assert_eq!(d.settings(Request::Settings).get(Setting::Scroll), -64);
 }
+
+/// A narrower screen while the Scope draws column by column must not stop it.
+#[test]
+fn a_narrower_screen_goes_on_drawing() {
+    let mut d = Device::new(Disk::default());
+    d.open(Screen::Scope);
+    assert_eq!(d.change(Setting::Time, 1000), 1000);
+    d.samples(200 * 1000, [2048; 3]);
+    d.change(Setting::Width, 128);
+    let before = d.settings(Request::Settings).picture.count;
+    d.samples(50 * 1000, [1848; 3]);
+    let after = d.settings(Request::Settings).picture;
+    assert!(after.count > before + 40, "{before} {after:?}");
+    assert_eq!(d.captured()[..40], [976; 40]);
+}
+
+/// What the Scope says about a held picture is about that one, also if a new one comes in before it
+/// can answer.
+#[test]
+fn a_held_picture_keeps_its_settings() {
+    let mut d = Device::new(disk([("settings", START.into())]));
+    d.open(Screen::Scope);
+    d.samples(20_000, [1848; 3]);
+    let before = d.settings(Request::Settings).picture;
+    d.app.usb_request(&Request::Hold.to_bytes());
+    d.app.usb_request(&Request::Change(Setting::Range(0), 5).to_bytes());
+    d.samples(20_000, [1848; 3]);
+    let held = UsbSettings::from_bytes(&d.app.usb_part().unwrap()).unwrap().picture;
+    assert_eq!(held, before);
+    assert_eq!(d.ask(Request::NextPart).unwrap()[..2], 976_i16.to_le_bytes());
+    assert_eq!(d.settings(Request::Settings).picture.ranges[0], 5);
+}

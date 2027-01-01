@@ -22,7 +22,7 @@ static mut APP: App = App::new();
 
 /// For a recording, until the computer fetches it: 0.7 seconds. There is little room when the
 /// program itself is in RAM too.
-const KEPT: usize = if cfg!(feature = "ram") { 1024 } else { 32_768 };
+const KEPT: usize = if cfg!(feature = "ram") { 512 } else { 32_768 };
 static mut RECORDING: [Frame; KEPT] = [[0; _]; _];
 
 #[rp235x_hal::entry]
@@ -46,24 +46,20 @@ fn main() -> ! {
     files.adc.start();
     let mut usb = usb::Usb::start(p.USB, p.USB_DPRAM, usb_clock, &mut p.RESETS);
 
-    let mut last_frame = 0;
+    let (mut last_frame, mut frame_done) = (0, 0);
     loop {
-        if let Some(request) = usb.request() {
-            app.usb_request(&request);
-        }
-        if usb.is_empty()
-            && let Some(part) = app.usb_part()
-        {
-            usb.send(&part);
+        // A request waits while there is no room for its answer, so that none gets lost.
+        if usb.is_empty() {
+            if let Some(request) = usb.request() {
+                app.usb_request(&request);
+            }
+            if let Some(part) = app.usb_part() {
+                usb.send(&part);
+            }
         }
 
-        if adc::missed() {
-            app.stream.gap();
-        }
         // The original handles each sample in the interrupt, so before what comes now.
-        while let Some(raw) = samples.dequeue() {
-            app.sample(raw);
-        }
+        take(app, &mut samples);
         app.update();
 
         let time = board::millis();
@@ -72,7 +68,9 @@ fn main() -> ! {
         }
 
         let time = board::millis();
-        if time.wrapping_sub(last_frame) > 10 {
+        // New: between two slow frames a recording needs time to go to the computer.
+        let busy = app.stream.is_on() && time.wrapping_sub(frame_done) < 15;
+        if time.wrapping_sub(last_frame) > 10 && !busy {
             last_frame = time;
             let out = app.frame(&mut files, time);
             if let Some((a, b)) = out.leds {
@@ -82,14 +80,19 @@ fn main() -> ! {
                 display.contrast(contrast);
             }
             display.send(&app.canvas.pixels);
+            frame_done = board::millis();
         }
 
         // The service program asks for averages.
-        while let Some(raw) = samples.dequeue() {
-            app.sample(raw);
-        }
+        take(app, &mut samples);
         while let Some(byte) = uart.read() {
             app.serial(byte, &mut files, |reply| uart.send(reply));
         }
+    }
+}
+
+fn take(app: &mut App, samples: &mut adc::Samples) {
+    while let Some(raw) = samples.dequeue() {
+        if raw == adc::GAP { app.stream.gap() } else { app.sample(raw) }
     }
 }

@@ -97,12 +97,16 @@ impl Input {
         if self.inverted { raw.map(|raw| 0xfff_u16.wrapping_sub(raw)) } else { raw }
     }
 
-    /// `allow_ac` is false in the voltmeter, which always shows the real DC level.
-    pub fn frame(&mut self, raw: [u16; CHANNELS], allow_ac: bool) -> Frame {
+    /// Millivolts at the inputs.
+    pub fn volts(&self, raw: [u16; CHANNELS]) -> Frame {
         let raw = self.upright(raw);
+        core::array::from_fn(|i| self.calibration[i].apply(raw[i]))
+    }
+
+    /// `allow_ac` is false in the voltmeter, which always shows the real DC level.
+    pub fn couple(&mut self, volts: Frame, allow_ac: bool) -> Frame {
         core::array::from_fn(|i| {
-            let mv = self.calibration[i].apply(raw[i]);
-            if allow_ac && self.ac[i] { self.coupling[i].step(mv) } else { mv }
+            if allow_ac && self.ac[i] { self.coupling[i].step(volts[i]) } else { volts[i] }
         })
     }
 }

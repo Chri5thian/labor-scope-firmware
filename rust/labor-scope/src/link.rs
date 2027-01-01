@@ -165,11 +165,24 @@ pub struct Link<P> {
     /// The next sample of the recording, and the gaps so far.
     next: u32,
     gaps: u16,
+    /// Samples after a gap, for the next batch.
+    ahead: Option<Box<Samples>>,
+    /// What went wrong after the last batch.
+    failed: Option<io::Error>,
 }
 
 impl<P: Read + Write> Link<P> {
     pub fn new(port: P) -> Self {
-        Self { port, dirty: true, synced: None, last: None, next: 0, gaps: 0 }
+        Self {
+            port,
+            dirty: true,
+            synced: None,
+            last: None,
+            next: 0,
+            gaps: 0,
+            ahead: None,
+            failed: None,
+        }
     }
 
     /// Does `work` with a Scope that sends its settings, or `other` with the original firmware.
@@ -259,28 +272,56 @@ impl<P: Read + Write> Link<P> {
     pub fn start_recording(&mut self) -> io::Result<()> {
         let work = |link: &mut Self| {
             let start = link.ask_samples(Request::Record)?;
-            (link.next, link.gaps) = (start.first, start.gaps);
+            link.next = start.first.wrapping_add(start.frames().len() as u32);
+            link.gaps = start.gaps;
+            (link.ahead, link.failed) = (None, None);
             Ok(())
         };
         self.with(work, |_| Err(original("record without gaps")))
     }
 
     pub fn samples(&mut self) -> io::Result<Batch> {
+        if let Some(error) = self.failed.take() {
+            self.dirty = true;
+            return Err(error);
+        }
         self.with(Self::read_samples, |_| Err(original("record without gaps")))
     }
 
-    /// Up to the first place where some are missing, if there is one.
+    /// Up to the next place where some are missing, if there is one.
     fn read_samples(&mut self) -> io::Result<Batch> {
         let mut batch = Batch::default();
         // As many as the Scope can hold, so that this always ends.
         for _ in 0..300 {
-            let part = self.ask_samples(Request::Samples)?;
-            batch.lost = part.first.wrapping_sub(self.next).into();
-            batch.gap = part.gaps != self.gaps;
+            let part = match self
+                .ahead
+                .take()
+                .map_or_else(|| self.ask_samples(Request::Samples), |part| Ok(*part))
+            {
+                Ok(part) => part,
+                // Those that are here already count.
+                Err(error) if !batch.frames.is_empty() => {
+                    self.failed = Some(error);
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
+            let lost = part.first.wrapping_sub(self.next);
+            if lost > u32::MAX / 2 {
+                return Err(io::Error::other("The Scope has restarted."));
+            }
+            if lost > 0 || part.gaps != self.gaps {
+                if !batch.frames.is_empty() {
+                    self.ahead = Some(Box::new(part));
+                    break;
+                }
+                (batch.lost, batch.gap) =
+                    (batch.lost + lost as u64, batch.gap || part.gaps != self.gaps);
+            }
             batch.frames.extend(part.frames());
             (self.next, self.gaps) =
                 (part.first.wrapping_add(part.frames().len() as u32), part.gaps);
-            if part.waiting == 0 || batch.lost > 0 || batch.gap {
+            if part.waiting == 0 {
                 break;
             }
         }
@@ -323,8 +364,8 @@ impl<P: Read + Write> Link<P> {
 
     fn drain(&mut self) -> io::Result<()> {
         let mut rest = [0; PART];
-        // At most what the Scope's buffers can hold, so this always ends.
-        for _ in 0..32 {
+        // More than all buffers can hold, also in pieces of 64 bytes, so this always ends.
+        for _ in 0..1000 {
             match self.port.read(&mut rest) {
                 Ok(0) => break,
                 Ok(_) => {}

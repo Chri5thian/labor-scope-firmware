@@ -222,6 +222,16 @@ impl Scope {
         self.captured_pretrigger = self.pretrigger;
     }
 
+    /// New: a width from the computer, at any moment. What was being drawn starts over.
+    pub fn set_width(&mut self, width: u16) {
+        self.width = width;
+        self.pretrigger = (width / 2) as i16;
+        self.column = 0;
+        if self.trigger != Trigger::Held {
+            self.trigger = Trigger::Idle;
+        }
+    }
+
     /// New: keeps enough old columns for every width.
     pub fn keep_all(&mut self) {
         self.kept = RING as u32;

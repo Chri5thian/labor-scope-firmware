@@ -14,11 +14,22 @@ pub struct Stream {
     /// Samples that came in since the memory was full.
     lost: u32,
     gaps: u16,
+    /// So many samples come before the next gap.
+    until_gap: Option<usize>,
 }
 
 impl Stream {
     pub const fn new() -> Self {
-        Self { memory: &mut [], on: false, start: 0, len: 0, first: 0, lost: 0, gaps: 0 }
+        Self {
+            memory: &mut [],
+            on: false,
+            start: 0,
+            len: 0,
+            first: 0,
+            lost: 0,
+            gaps: 0,
+            until_gap: None,
+        }
     }
 
     /// Gives it room for so many samples. Without any it loses them all.
@@ -29,6 +40,7 @@ impl Stream {
 
     pub fn begin(&mut self) {
         (self.start, self.len, self.first, self.lost, self.gaps) = (0, 0, 0, 0, 0);
+        self.until_gap = None;
         self.on = true;
     }
 
@@ -36,9 +48,13 @@ impl Stream {
         self.on = false;
     }
 
-    /// The Scope did not sample for a while.
+    pub fn is_on(&self) -> bool {
+        self.on
+    }
+
+    /// The Scope did not sample for a while. A second one before the first is fetched does not count.
     pub fn gap(&mut self) {
-        self.gaps = self.gaps.wrapping_add(1);
+        self.until_gap.get_or_insert(self.len);
     }
 
     pub fn push(&mut self, frame: Frame) {
@@ -58,7 +74,13 @@ impl Stream {
 
     /// Takes out the oldest samples.
     pub fn take(&mut self) -> Samples {
-        let count = self.len.min(Samples::MOST);
+        // Samples from both sides of a gap never go together.
+        if self.until_gap == Some(0) {
+            self.until_gap = None;
+            self.gaps = self.gaps.wrapping_add(1);
+        }
+        let count = self.len.min(Samples::MOST).min(self.until_gap.unwrap_or(usize::MAX));
+        self.until_gap = self.until_gap.map(|left| left - count);
         let frames = (0..count).map(|i| self.memory[(self.start + i) % self.memory.len()]);
         let samples = Samples::new(self.first, self.gaps, (self.len - count) as u16, frames);
         self.first = self.first.wrapping_add(count as u32);

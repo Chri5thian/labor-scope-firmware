@@ -1,7 +1,8 @@
 MEMORY {
     /* All that is loaded is in RAM too. The names are those of cortex-m-rt. */
-    FLASH : ORIGIN = 0x20000000, LENGTH = 456K
-    RAM : ORIGIN = 0x20072000, LENGTH = 64K
+    FLASH : ORIGIN = 0x20000000, LENGTH = 450K
+    /* The program uses up to 43 KB of stack, measured in the emulator. */
+    RAM : ORIGIN = 0x20070800, LENGTH = 70K
 }
 
 SECTIONS {
@@ -19,3 +20,5 @@ SECTIONS {
         *(.app);
     } > FLASH
 } INSERT AFTER .rodata;
+
+ASSERT(ORIGIN(RAM) + LENGTH(RAM) - (ADDR(.uninit) + SIZEOF(.uninit)) >= 46K, "too little stack");
