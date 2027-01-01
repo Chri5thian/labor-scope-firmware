@@ -692,6 +692,73 @@ fn a_narrower_screen_goes_on_drawing() {
     assert_eq!(d.captured()[..40], [976; 40]);
 }
 
+/// The original only adds to the picture while it shows, so that parts of different moments are next
+/// to each other after every visit to another screen.
+#[test]
+fn the_scope_goes_on_behind_every_screen() {
+    let mut d = Device::new(disk([("settings", START.into())]));
+    d.open(Screen::Scope);
+    d.change(Setting::Width, 128);
+    d.change(Setting::Time, 500);
+    d.change(Setting::Coupling(1), 1);
+    // Goes down 5 mV per column.
+    let mut column = 0;
+    let mut samples = |d: &mut Device, columns: u16| {
+        for _ in 0..columns {
+            d.samples(500, [1000 + column; 3]);
+            column += 1;
+        }
+    };
+    samples(&mut d, 200);
+    let show = |d: &mut Device, screen: Screen| {
+        d.change(Setting::Screen, screen as i16);
+        d.wait(40);
+        assert_eq!(d.screen(), screen);
+    };
+    use Screen::*;
+    for other in [Lissajous, Spectrum, Voltmeter, Tuner, State, Settings, Menu] {
+        let before = d.settings(Request::Settings).picture.count;
+        show(&mut d, other);
+        samples(&mut d, 200);
+        show(&mut d, Scope);
+        let values = d.captured();
+        let seams = values[..128].windows(2).filter(|pair| !(4..=5).contains(&(pair[0] - pair[1])));
+        assert!(seams.count() <= 1, "{other:?}: only where it draws: {:?}", &values[..128]);
+        // The coupled one stays around 0, also after the voltmeter, which is never coupled.
+        let coupled = &values[1024..1024 + 128];
+        assert!(coupled.iter().all(|mv| mv.abs() < 50), "{other:?}: {coupled:?}");
+        assert!(d.settings(Request::Settings).picture.count > before + 190, "{other:?}");
+    }
+}
+
+/// What came in on another screen is not in the picture of a single shot, so not in its Vmax either.
+#[test]
+fn a_single_shot_measures_only_itself() {
+    let shot = |meanwhile: u16| {
+        let mut d = Device::new(disk([("settings", START.into())]));
+        let wave = |d: &mut Device| (0..2000).for_each(|i| d.samples(1, [1948 + i % 200; 3]));
+        d.open(Screen::Scope);
+        d.change(Setting::Mode, 2);
+        wave(&mut d);
+        assert_eq!(d.settings(Request::Settings).get(Setting::Run), 0, "it has its shot");
+        d.change(Setting::Screen, Screen::Voltmeter as i16);
+        d.wait(40);
+        d.samples(5000, [meanwhile; 3]);
+        d.change(Setting::Screen, Screen::Scope as i16);
+        d.wait(40);
+        // The last item of its menu: Vmin to Vrms. That stays on the display.
+        d.events(&[Event::Click, Event::Turn(99), Event::Click, Event::Turn(1)]);
+        d.samples(300, [1948; 3]);
+        d.change(Setting::Run, 1);
+        wave(&mut d);
+        assert_eq!(d.settings(Request::Settings).get(Setting::Run), 0);
+        d.wait(3000);
+        assert_eq!(d.settings(Request::Settings).get(Setting::Measure), 1);
+        d.app.canvas.pixels
+    };
+    assert!(shot(100) == shot(1948), "9.5 V on the voltmeter shows in Vmax");
+}
+
 /// What the Scope says about a held picture is about that one, also if a new one comes in before it
 /// can answer.
 #[test]

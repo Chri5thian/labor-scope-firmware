@@ -471,8 +471,8 @@ The knob: turn to choose, press to enter, hold long to go back to the main menu.
 when it runs and red when it is stopped. On the tuner, green means in tune.
 
 Screens: scope, lissajous, spectrum, voltmeter, tuner, state, settings. This server calculates the meters for all three
-channels itself, whatever screen the Scope shows. New pictures of a wave only come while the scope screen is open and
-runs.
+channels itself, whatever screen the Scope shows. The picture of a wave also goes on behind
+every screen, as long as the scope runs.
 
 Settings of the scope screen, with their names in this server. A number behind a name is the channel.
 | Setting | Meaning |
@@ -656,7 +656,7 @@ part. The place where it goes wrong is between the last good and the first bad p
 Nothing on the Scope, a flat line:
 1. Are both power lights of the Labor on? The Scope also runs on USB, so its screen proves nothing.
 2. SIGNAL OUT header straight to IN1 of the Scope. A wave now? Then the Scope is good, look in the circuit.
-3. Is it running, on the scope screen? Is channel=1 and source=1? Set mode=auto.
+3. Is it running (run=running)? Is channel=1 and source=1? Set mode=auto.
 4. Range and offset: range1=5V, offset1=0. A large offset moves the wave off the screen.
 5. Channel 3: is something on AUDIO IN, and is VOLUME up? A steady voltage never shows on it.
 6. The wire may be in GND of SIGNAL INPUTS. The order is IN1, GND, IN2, GND.

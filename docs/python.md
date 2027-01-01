@@ -356,8 +356,8 @@ Good to know:
 
 - All volts are those at the input. The library takes the range and offset out again. With AC coupling the steady
   part is missing, as on the screen.
-- The Scope only makes new pictures while its scope screen is open and running: `scope.set(screen="scope",
-  run="running")`. Otherwise you get the last one again.
+- The Scope only makes new pictures while it runs: `scope.set(run="running")`. Otherwise you get the last one again.
+  The original firmware also needs its scope screen open.
 - If the signal is much larger than the range, it is cut off, and `clipped` is `True` in the measurement. This
   starts at about 6 times the range without an offset: at ±6.5 V for a range of 1 V. Choose more volts per line.
 - To draw it, fill the space between both: `plt.fill_between(picture.time, picture.low[0], picture.high[0])`.
@@ -666,7 +666,7 @@ better and ignores them.
 | `The Scope gave an answer that this version does not know.` | The library is older than the firmware. Install the newest one. |
 | `This Scope is recording already.` | A stream is still open. Call its `close()`. |
 | `This Scope is closed.` | You use it after the end of its `with` block. |
-| The picture stays the same | The Scope is stopped, shows another screen, or waits for a trigger: `scope.set(screen="scope", run="running", mode="auto")`. |
+| The picture stays the same | The Scope is stopped or waits for a trigger: `scope.set(run="running", mode="auto")`. Or it has the original firmware and shows another screen. |
 | `frequency`, `mean` or `rms` is `None` | See [Measurements](#measurements). |
 | Volts or hertz are wrong with the original firmware | Give `read()` the same settings as on the Scope. |
 | `clipped` is `True` | Choose a range with more volts per line. |

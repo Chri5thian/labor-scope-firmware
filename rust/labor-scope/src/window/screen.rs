@@ -1,6 +1,6 @@
 //! The live picture, on the grid of the Scope.
 
-use gpui::{App, Bounds, ContentMask, Pixels, Window, canvas, point, prelude::*, px, size};
+use gpui::{App, Bounds, ContentMask, Pixels, Window, canvas, fill, point, prelude::*, px, size};
 
 use super::{
     EDGE, FAINT, INPUTS, LINES, PRINT, channel_color,
@@ -11,6 +11,8 @@ use crate::trace::{CHANNELS, RANGES, Setup, Trace};
 
 /// Columns between two lines, as on the Scope: the Time setting.
 const LINE: usize = 48;
+/// How high a column is at least. Whole, as the edges of a bar are rounded to pixels.
+const THIN: f32 = 2.;
 
 /// Where the trigger is.
 #[derive(Clone, Copy)]
@@ -31,6 +33,16 @@ pub struct Screen {
 
 pub fn paint(screen: Screen) -> impl IntoElement {
     canvas(|_, _, _| (), move |bounds, (), window, cx| screen.paint(bounds, window, cx)).size_full()
+}
+
+/// The columns as the Scope draws them: upright bars, each made longer until it touches the one before
+/// it, so that steep signals have no gaps.
+fn joined(columns: impl Iterator<Item = (f32, f32)>) -> impl Iterator<Item = (f32, f32)> {
+    columns.scan(None, |last, (low, high)| {
+        let (last_low, last_high) = last.unwrap_or((low, high));
+        *last = Some((low.min(last_high), high.max(last_low)));
+        *last
+    })
 }
 
 impl Screen {
@@ -72,29 +84,23 @@ impl Screen {
         };
         if let Some(trace) = &self.trace {
             for (i, &channel) in channels.iter().enumerate() {
-                let mut last = zero_of(i);
-                let points: Vec<_> = trace
-                    .volts(channel, &self.setup)
-                    .enumerate()
-                    .flat_map(|(column, (low, high))| {
-                        let x = x_of(column as f32 + 0.5);
-                        let ends = [(x, y_of(i, low)), (x, y_of(i, high))];
-                        // One point where both are the same, otherwise first the one nearest to
-                        // the last.
-                        let count = if ends[0].1 == ends[1].1 { 1 } else { 2 };
-                        let turned = (last - ends[1].1).abs() < (last - ends[0].1).abs();
-                        let ends = if turned { [ends[1], ends[0]] } else { ends };
-                        last = ends[1].1;
-                        ends.into_iter().take(count)
-                    })
-                    .collect();
                 let ink = channel_color(channel);
                 // What is outside the screen does not show, as on the Scope.
                 let lane = point(area.left(), zero_of(i) - height / 2.);
                 let bounds = Bounds::new(lane, size(area.size.width, height));
                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    line(window, &points, 5., ink.opacity(0.12));
-                    line(window, &points, 1.75, ink);
+                    for (column, (low, high)) in
+                        joined(trace.volts(channel, &self.setup)).enumerate()
+                    {
+                        let (left, right) = (x_of(column as f32), x_of(column as f32 + 1.));
+                        let (top, bottom) = (y_of(i, high), y_of(i, low));
+                        let thin = (px(THIN) - (bottom - top)).max(px(0.)) / 2.;
+                        let bar = Bounds::from_corners(
+                            point(left, top - thin),
+                            point(right, bottom + thin),
+                        );
+                        window.paint_quad(fill(bar, ink));
+                    }
                 });
             }
         }
@@ -143,5 +149,20 @@ impl Screen {
             trail(window, level.into_iter().chain([level[0]]), 1.5, ink);
             line(window, &[(area.left() + px(7.), y), (area.right(), y)], 1., ink.opacity(0.28));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_touch_as_on_the_scope() {
+        let joined = |columns: &[(f32, f32)]| joined(columns.iter().copied()).collect::<Vec<_>>();
+        assert_eq!(
+            joined(&[(0., 0.), (5., 6.), (1., 2.), (1., 2.)]),
+            [(0., 0.), (0., 6.), (1., 2.), (1., 2.)]
+        );
+        assert_eq!(joined(&[(3., 4.), (0., 1.)]), [(3., 4.), (0., 3.)]);
     }
 }

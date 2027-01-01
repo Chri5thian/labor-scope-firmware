@@ -109,7 +109,6 @@ impl Panel {
 
     /// The seven screens, above the picture.
     pub fn tabs(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let plays = self.plays(state);
         let why = if state.connected() {
             "This needs the newest version 2 on the Labor Scope"
         } else {
@@ -118,12 +117,7 @@ impl Panel {
         let tabs = SCREENS.map(|(screen, name)| {
             let on = self.screen == screen;
             let can = screen == Screen::Scope || state.complete();
-            let mark = match (on, plays) {
-                (true, false) => rgb(ORANGE).into(),
-                // The recording shows instead.
-                (true, true) => rgb(GROOVE).into(),
-                _ => gpui::transparent_black(),
-            };
+            let mark = if on { rgb(ORANGE).into() } else { gpui::transparent_black() };
             super::button(format!("screen {name}"), format!("{name} screen"), on)
                 .flex()
                 .flex_col()

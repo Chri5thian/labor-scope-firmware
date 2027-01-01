@@ -270,12 +270,12 @@ fn instructions() -> String {
          Before you help someone with a circuit, with wiring or with the board of the Labor, read \
          the guide with the tool guide: what you know from elsewhere can be wrong for this board. \
          Its topics: {}.\n\n\
-         The Scope only makes new pictures for measure and save_picture while its own scope screen \
-         is open and runs: open it with screen=scope. record, spectrum, voltmeter, tuner and \
-         lissajous work on every screen and measure by themselves, so they do not change what the \
-         Scope shows. Channel 3 is the audio output of the Labor. The states keep the settings of \
+         The tools that measure work on every screen of the Scope and do not change what it shows. \
+         measure and save_picture need run=running for a new picture. Channel 3 is the audio \
+         output of the Labor. The states keep the settings of \
          the measuring screens: save one before you change much, if the user wants them back.\n\n\
-         With the original firmware only measure, save_picture, record and list_scopes work. Then \
+         With the original firmware only measure, save_picture, record and list_scopes work, and it \
+         only makes new pictures while its own scope screen is open. Then \
          ask the user for Range, Offset, Time and Scope Width if they changed them, or the volts \
          and hertz are wrong. If such a Scope is stopped, they are the ones from when it \
          stopped.\n\n\

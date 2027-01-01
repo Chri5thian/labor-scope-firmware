@@ -242,22 +242,19 @@ impl State {
         Some(self.settings.filter(Settings::is_complete)?.device)
     }
 
-    /// Why there is no new picture, if so, and whether it helps to open the Scope screen from here.
-    pub fn message(&self, setup: &Setup) -> Option<(SharedString, bool)> {
+    /// Why there is no new picture, if so.
+    pub fn message(&self, setup: &Setup) -> Option<SharedString> {
         match &self.link {
-            Link::Searching => return Some(("Looking for the Labor Scope...".into(), false)),
-            Link::Lost(why) => return Some((why.clone(), false)),
+            Link::Searching => return Some("Looking for the Labor Scope...".into()),
+            Link::Lost(why) => return Some(why.clone()),
             Link::Connected { .. } => {}
-        }
-        if let Some(elsewhere) = self.value(Setting::Screen).and_then(elsewhere) {
-            return Some((elsewhere.into(), true));
         }
         // A slow Time setting can take minutes for one picture.
         let picture = Duration::from_secs_f64(setup.width as f64 * setup.seconds_per_column());
         if self.changed.elapsed() <= picture * 2 + RETRY * 3 {
             return None;
         }
-        // Only the newest version 2 says which screen it shows.
+        // The newest version 2 makes its pictures on every screen.
         let complete = self.complete();
         let text = match (self.value(Setting::Run), self.value(Setting::Mode)) {
             // The window shows that it is stopped.
@@ -278,20 +275,8 @@ impl State {
                  Run to Running."
             }
         };
-        Some((text.into(), false))
+        Some(text.into())
     }
-}
-
-/// Where the Scope is when it is on none of the screens that the window has.
-fn elsewhere(screen: i16) -> Option<&'static str> {
-    [
-        (Screen::Menu, "The Scope shows its menu."),
-        (Screen::ScreenSaver, "The Scope shows its screen saver."),
-        (Screen::Calibration, "The Scope is at its calibration."),
-        (Screen::Factory, "The Scope is at its calibration."),
-    ]
-    .into_iter()
-    .find_map(|(other, text)| (other as i16 == screen).then_some(text))
 }
 
 /// What a recording became.
@@ -1238,7 +1223,7 @@ mod tests {
         assert!(give(Ok(flat(2))).changed > changed);
         let lost = give(Err(io::Error::other("Unplugged.")));
         assert_eq!(lost.link_name(), "No Scope");
-        assert_eq!(lost.message(&Setup::default()), Some(("Unplugged.".into(), false)));
+        assert_eq!(lost.message(&Setup::default()), Some("Unplugged.".into()));
         assert!(give(Ok(flat(3))).connected());
         assert_eq!(opened.load(Ordering::Relaxed), 2);
 
@@ -1256,7 +1241,7 @@ mod tests {
         let changed = Instant::now() - Duration::from_secs(4);
         let link = Link::Connected { demo: false };
         let mut state = State { link, changed, ..State::new() };
-        let text = |state: &State| state.message(&Setup::default()).unwrap().0;
+        let text = |state: &State| state.message(&Setup::default()).unwrap();
         assert!(text(&state).starts_with("No new picture."));
         // One picture takes 11 seconds here.
         assert_eq!(state.message(&Setup { time_ms: 1000, ..Setup::default() }), None);
@@ -1267,13 +1252,12 @@ mod tests {
         assert!(text(&state).starts_with("Waiting for the trigger."));
         assert!(text(&state).contains("open the Scope screen"), "it does not say what it shows");
 
-        // The newest one also tells which screen it shows, and can open another.
+        // The newest one goes on whatever it shows.
         state.settings = Some(lock(&Synced::complete().0).settings);
         assert!(text(&state).ends_with("choose the mode Auto."));
         state.changed = Instant::now();
         assert_eq!(state.message(&Setup::default()), None);
         state.wanted.push((Setting::Screen, Screen::Menu as i16));
-        let menu = ("The Scope shows its menu.".into(), true);
-        assert_eq!(state.message(&Setup::default()), Some(menu), "at once");
+        assert_eq!(state.message(&Setup::default()), None);
     }
 }

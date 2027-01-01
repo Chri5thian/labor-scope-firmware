@@ -202,6 +202,9 @@ New in version 2:
   display may be drawn a little less often. The requests of the original still work as before.
 - A larger Scope Width is right at once. The original shows a later part of the signal at the left
   until the next start. (Also in 1.02.)
+- The Scope screen goes on while another screen is open, also for a single shot. The original waits, and
+  then draws on next to the older part, so that the picture has parts of different moments. With AC coupling
+  the Scope screen also no longer jumps after the voltmeter.
 - It finds a request behind stray bytes of another program. The original then ignores every request until
   the cable is plugged in again.
 

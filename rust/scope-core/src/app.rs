@@ -129,6 +129,10 @@ pub struct App {
     calibration_files: [CalibrationFile; CHANNELS],
 
     pub scope: Scope,
+    /// As the original: the scope only gets samples while its own screen is open, and the voltmeter
+    /// stops the AC coupling. The picture then has parts of different moments next to each other.
+    /// Only to compare with the recordings of the original.
+    pub scope_waits: bool,
     scope_view: ScopeView,
     lissajous: Lissajous,
     lissajous_view: LissajousView,
@@ -187,6 +191,7 @@ impl App {
             calibration_view: CalibrationView::new(),
             calibration_files: [[0; _]; CHANNELS],
             scope: Scope::new(),
+            scope_waits: false,
             scope_view: ScopeView::new(),
             lissajous: Lissajous::new(),
             lissajous_view: LissajousView::new(),
@@ -253,12 +258,15 @@ impl App {
         let screen = self.overlay.current();
         let volts = self.input.volts(raw);
         self.stream.push(volts);
-        let frame = self.input.couple(volts, screen != Screen::Voltmeter);
+        let frame = self.input.couple(volts, !self.scope_waits || screen != Screen::Voltmeter);
+        if !self.scope_waits || screen == Screen::Scope {
+            self.scope.push(frame);
+        }
         match screen {
-            Screen::Scope => self.scope.push(frame),
             Screen::Lissajous => self.lissajous.push(frame),
             Screen::Spectrum => self.spectrum.push(frame),
-            Screen::Voltmeter => self.voltmeter.push(frame),
+            // Always the real DC level.
+            Screen::Voltmeter => self.voltmeter.push(volts),
             Screen::Tuner => self.tuner.push(frame),
             Screen::Calibration | Screen::Factory => {
                 self.raw = self.input.upright(raw);
@@ -404,7 +412,12 @@ impl App {
         let may_save = self.may_save();
         self.overlay.update(|change| match change {
             Change::Enter(Screen::Welcome) => self.opened = time,
-            Change::Enter(Screen::Scope) => ScopeView::enter(&mut self.ui),
+            Change::Enter(Screen::Scope) => {
+                ScopeView::enter(&mut self.ui);
+                if !self.scope_waits {
+                    self.scope.measure_again();
+                }
+            }
             Change::Enter(Screen::Lissajous) => LissajousView::enter(&mut self.ui),
             Change::Enter(Screen::Spectrum) => SpectrumView::enter(&mut self.ui),
             Change::Enter(Screen::Voltmeter) => {

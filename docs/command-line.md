@@ -65,8 +65,8 @@ The name of the port is different on each computer. This command only looks for 
 
 ### measure
 
-Measures the picture that the Scope shows now. The Scope only makes new pictures while its own scope screen is
-open.
+Measures the picture of the scope screen as it is now. With version 2 the Scope makes new ones on every screen, and
+with the original firmware only while its own scope screen is open.
 
     > labor-scope measure --demo
     Channel       Min       Max      Mean       P-P       RMS   Frequency

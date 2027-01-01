@@ -51,10 +51,10 @@ Then log out and in again.
 
 ## No new pictures
 
-The Scope only makes new pictures while its own scope screen is open and runs. Check these:
+The Scope only makes new pictures while its scope runs. Check these:
 
-1. **Is the scope screen open on the Scope?** With version 2 you can open it from the computer: click the tab Scope, or
-   type `labor-scope screen scope`.
+1. **Is the scope screen open on the Scope?** Only the original firmware, version 1 and an early version 2 need that.
+   Version 2 goes on behind every other screen.
 2. **Does it run?** If it is stopped, the picture stays the same. With version 2: `labor-scope set run=running`.
 3. **Does it wait for the trigger?** In the modes Normal and Single it waits until the signal passes the level. Choose
    the mode Auto: `labor-scope set mode=auto`.

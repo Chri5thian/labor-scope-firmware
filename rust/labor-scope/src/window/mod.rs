@@ -756,7 +756,9 @@ impl Panel {
                 cx.notify();
             }
             "r" => self.toggle_recording(cx),
-            "h" if self.screen == Screen::Scope => self.toggle_hold(cx),
+            "h" if self.screen == Screen::Scope && !self.plays(&self.feed.state()) => {
+                self.toggle_hold(cx);
+            }
             "s" if self.screen == Screen::Scope || self.playback => {
                 self.save(if shift { "csv" } else { "wav" }, cx);
             }
@@ -1235,8 +1237,10 @@ impl Panel {
             })
             .child(gpui::text!(id = "status", status))
             .on_click(cx.listener(|panel, _, _, cx| panel.toggle_recording(cx)));
+        // These are about the live view. The recording has its own below it.
+        let plays = self.plays(state);
         let run = match self.screen {
-            _ if state.original => None,
+            _ if state.original || plays => None,
             Screen::Scope => Some(Setting::Run),
             Screen::Lissajous => Some(Setting::LissajousRun),
             Screen::Spectrum => Some(Setting::SpectrumRun),
@@ -1245,17 +1249,16 @@ impl Panel {
         let run = run.map(|setting| {
             self.setting(state, "Scope", setting, [("Run", 1), ("Stop", 0)], cx).flex_1()
         });
-        let plays = self.plays(state);
-        let save = if plays { "Save this part as .wav (S)" } else { "Save the picture (S)" };
         let keys = match self.screen {
+            _ if plays => Vec::new(),
             Screen::Scope => vec![
                 small_key("Hold", "Hold the picture", Some(self.held.is_some()))
                     .when(state.original, |s| s.flex_1())
                     .tooltip(tip("Keep this picture in the window (H)"))
                     .on_click(cx.listener(|p, _, _, cx| p.toggle_hold(cx))),
-                small_key("Save", if plays { "Save part" } else { "Save picture" }, None)
+                small_key("Save", "Save picture", None)
                     .when(state.original, |s| s.flex_1())
-                    .tooltip(tip(save))
+                    .tooltip(tip("Save the picture (S)"))
                     .on_click(cx.listener(|p, _, _, cx| p.save("wav", cx))),
             ],
             Screen::Voltmeter => vec![
@@ -1278,13 +1281,17 @@ impl Panel {
     }
 
     fn controls(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let hint = state.original.then(|| {
+        let plays = self.plays(state);
+        let hint = (state.original && !plays).then(|| {
             section().text_size(px(12.5)).text_color(rgb(FAINT)).child(
                 "The Scope does not send its settings. Turn these knobs to the same Range, \
                  Offset and Time.",
             )
         });
-        let controls = if self.screen == Screen::Scope {
+        let controls = if plays {
+            // No other setting changes what the recording shows.
+            vec![section().child(self.jacks(cx)).into_any_element()]
+        } else if self.screen == Screen::Scope {
             let mut controls = vec![
                 self.inputs(state, false, cx).into_any_element(),
                 self.time(state, cx).into_any_element(),
@@ -1569,17 +1576,10 @@ impl Render for Panel {
                 screen => views::measures(screen) && state.readings.is_none(),
             };
         let (message, hint) = if empty { (message, None) } else { (None, message) };
-        let opens = hint.as_ref().is_some_and(|(_, opens)| *opens);
-        let opener = || {
-            small_key("Open the Scope screen", "Open the Scope screen on the Scope", None)
-                .flex_none()
-                .on_click(cx.listener(|panel, _, _, cx| panel.open(Screen::Scope, cx)))
-        };
-        let message = message.map(|(text, opens)| over_screen(text).children(opens.then(&opener)));
-        let opener = opens.then(opener);
+        let message = message.map(over_screen);
         let gaps = take.as_ref().and_then(|take| missing(&take.timeline()));
         let wrong = self.note.1 || hint.is_some() || gaps.is_some();
-        let hint = hint.map(|(text, _)| text.trim_end_matches('.').to_owned());
+        let hint = hint.map(|text| text.trim_end_matches('.').to_owned());
         let notes = [hint, gaps, Some(self.note.0.to_string())];
         let notes: Vec<_> = notes.into_iter().flatten().filter(|note| !note.is_empty()).collect();
 
@@ -1619,7 +1619,8 @@ impl Render for Panel {
                     .px(px(16.))
                     .pt(px(2.))
                     .pb(px(10.))
-                    .child(self.tabs(&state, cx))
+                    // The screens of the Scope have nothing to do with the recording.
+                    .children((!plays).then(|| self.tabs(&state, cx)))
                     .child(screen)
                     .children(take.as_ref().map(|take| self.tools(take, cx)))
                     .children(table)
@@ -1634,8 +1635,7 @@ impl Render for Panel {
                             .text_color(rgb(if wrong { ORANGE } else { FAINT }))
                             .child(
                                 div().min_w_0().child(gpui::text!(id = "note", notes.join(". "))),
-                            )
-                            .children(opener.map(|key| key.text_color(rgb(PRINT)))),
+                            ),
                     ),
             )
             .child(self.controls(&state, cx));
@@ -1908,6 +1908,11 @@ pub fn run(connection: Connection, setup: Setup, folder: Option<PathBuf>) -> io:
             let panel = cx.new(|cx| Panel::new(connection, setup, folder, cx));
             let focus = panel.read(cx).focus.clone();
             window.focus(&focus, cx);
+            // What had it can be gone, such as a tab once the recording shows. The keys go on.
+            panel.update(cx, |_, cx| {
+                cx.on_focus_lost(window, |panel, window, cx| window.focus(&panel.focus, cx))
+                    .detach();
+            });
             panel
         });
         cx.spawn(async move |cx| {

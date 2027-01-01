@@ -83,8 +83,8 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-With a real Scope, open its scope screen first: only then it makes new pictures. The original firmware does not say how it
-is set, so fill in range, offset and time in `Setup` yourself. Otherwise the volts and times are wrong.
+The original firmware only makes new pictures while its scope screen is open, and does not say how it is set: fill in
+range, offset and time in `Setup` yourself. Otherwise the volts and times are wrong.
 
 ## Calculate with every sample
 

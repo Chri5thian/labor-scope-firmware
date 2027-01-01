@@ -232,6 +232,13 @@ impl Scope {
         self.kept = RING as u32;
     }
 
+    /// New: forgets what was measured since the last picture, which can be of long ago.
+    pub fn measure_again(&mut self) {
+        for ch in &mut self.channels {
+            ch.stats = Running::NEW;
+        }
+    }
+
     pub fn run(&mut self) {
         self.running = true;
         self.trigger = Trigger::Idle;

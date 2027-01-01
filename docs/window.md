@@ -40,8 +40,8 @@ open another one on the Scope, the window goes along.
 
 A few things to know:
 
-- New pictures on the tab Scope only come while the Scope has its own scope screen open. If it shows its menu,
-  the window says so and has a button to open the scope screen.
+- With version 2 the picture on the tab Scope goes on whatever the Scope shows, also its menu. With the original
+  firmware new pictures only come while the Scope has its own scope screen open.
 - The tuner needs a signal that goes below -1 V. If all of it is above zero, set Coupling to AC.
 - **State:** Load takes the settings back, and Save keeps them. If there is something in that state, the
   window asks first. A state keeps how the screens from Scope to Tuner are set, and which one was open. What
@@ -72,7 +72,8 @@ Documents: `picture 1.csv`, `picture 2.csv` and so on. The window never replaces
 
 1. Click "Record", or press R. With version 2 the window now shows the recording as it grows.
 2. Click "Stop", or press R again. The file is in the same folder: `recording 1.wav`.
-3. Press V to go back to live, and again for the recording.
+3. Press V to go back to live, and again for the recording. Or click "Live" and "Recording" at the top. The
+   tabs and the settings of the Scope only show with "Live".
 
 With version 2 a recording has every sample of all channels, 48048 a second, whatever screen is open. The
 longest in the window is 20 minutes; the [command line](command-line.md#record) can record longer. If you

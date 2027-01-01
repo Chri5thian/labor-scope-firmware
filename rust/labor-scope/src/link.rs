@@ -94,8 +94,8 @@ impl Source {
         Self::Demo(Box::new(Demo::new()))
     }
 
-    /// The picture on the scope screen. It only changes while the Scope has that screen open and runs:
-    /// [`Self::change`] with `screen=scope` opens it.
+    /// The picture on the scope screen. It only changes while that runs, and with the original firmware
+    /// only while that screen is open.
     pub fn read(&mut self) -> io::Result<Trace> {
         match self {
             Self::Usb(link) => link.read(),
