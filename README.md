@@ -110,3 +110,8 @@ every byte that it writes to the flash.
   above 1 is refused, and a reply can wait behind the one before it.
 - The serial port takes more than 255 bytes in one pass of the main loop.
 - The code for a second flash chip is left out. The Scope has none.
+
+## License
+
+MIT, see [LICENSE](LICENSE). `rust/littlefs-rust-core` has its own license, BSD-3-Clause. Neither
+covers the fonts, pictures and firmware of Erica Synths, which are not in this repository.
