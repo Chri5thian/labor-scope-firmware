@@ -1203,7 +1203,7 @@ impl Panel {
     }
 
     /// The record key and what goes with it.
-    fn transport(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn transport(&self, state: &State, cx: &mut Context<Self>) -> gpui::Div {
         let on = state.recording.is_some();
         let status = match state.recording {
             None => "Record".into(),
@@ -1269,7 +1269,6 @@ impl Panel {
             _ => Vec::new(),
         };
         let second = run.is_some() || !keys.is_empty();
-        // This line goes from side to side.
         div()
             .flex()
             .flex_col()
@@ -1277,24 +1276,31 @@ impl Panel {
             .px(px(18.))
             .pt(px(10.))
             .pb(px(12.))
-            .border_t_1()
-            .border_color(rgb(EDGE))
             .child(record)
             .when(second, |s| s.child(div().flex().gap(px(8.)).children(run).children(keys)))
     }
 
-    fn controls(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let plays = self.plays(state);
-        let hint = (state.original && !plays).then(|| {
+    /// Below the recording, which gets the whole width: no other setting changes what it shows.
+    fn bar(&self, state: &State, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .bg(rgb(PANEL))
+            .border_t_1()
+            .border_color(rgb(EDGE))
+            .child(self.transport(state, cx).w(px(SIDE)))
+            .child(self.jacks(cx).w(px(SIDE)).pl_0())
+    }
+
+    fn controls(&self, state: &State, cx: &mut Context<Self>) -> gpui::Div {
+        let hint = state.original.then(|| {
             section().text_size(px(12.5)).text_color(rgb(FAINT)).child(
                 "The Scope does not send its settings. Turn these knobs to the same Range, \
                  Offset and Time.",
             )
         });
-        let controls = if plays {
-            // No other setting changes what the recording shows.
-            vec![section().child(self.jacks(cx)).into_any_element()]
-        } else if self.screen == Screen::Scope {
+        let controls = if self.screen == Screen::Scope {
             let mut controls = vec![
                 self.inputs(state, false, cx).into_any_element(),
                 self.time(state, cx).into_any_element(),
@@ -1316,7 +1322,8 @@ impl Panel {
             .bg(rgb(PANEL))
             .border_l_1()
             .border_color(rgb(EDGE))
-            .child(self.transport(state, cx))
+            // This line goes from side to side.
+            .child(self.transport(state, cx).border_t_1().border_color(rgb(EDGE)))
             .child(
                 div()
                     .id("controls")
@@ -1612,10 +1619,12 @@ impl Render for Panel {
             .flex_1()
             .min_h_0()
             .flex()
+            .when(plays, |s| s.flex_col())
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .gap(px(12.))
@@ -1641,7 +1650,7 @@ impl Render for Panel {
                             ),
                     ),
             )
-            .child(self.controls(&state, cx));
+            .child(if plays { self.bar(&state, cx) } else { self.controls(&state, cx) });
         let root = div()
             .id("labor-scope")
             .role(Role::Application)

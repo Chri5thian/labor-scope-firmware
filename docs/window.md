@@ -106,7 +106,8 @@ Documents: `picture 1.csv`, `picture 2.csv` and so on. The window never replaces
 1. Click "Record", or press R. With version 2 the window now shows the recording as it grows.
 2. Click "Stop", or press R again. The file is in the same folder: `recording 1.wav`.
 3. Press V to go back to live, and again for the recording. Or click "Live" and "Recording" at the top. The
-   tabs and the settings of the Scope only show with "Live".
+   tabs and the settings of the Scope only show with "Live". The recording has the whole width, with "Record"
+   and the channels below it.
 
 With version 2 a recording has every sample of all channels, 48048 a second, whatever screen is open. The
 longest in the window is 20 minutes; the [command line](command-line.md#record) can record longer. If you
