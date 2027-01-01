@@ -327,7 +327,7 @@ def test_missing_samples(tmp_path):
             following[:] = recording
         if command in (4, 5):
             return following.pop(0) if following else b""
-        return b"" if command == 6 else b"LS5\x01".ljust(768, b"\0")
+        return b"" if command == 6 else b"LS5\x01".ljust(764, b"\0") + b"5SL\x01"
 
     with Scope(stand_in(answer)) as scope:
         take = scope.record(320 / RATE)

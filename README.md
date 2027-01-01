@@ -10,20 +10,29 @@ This firmware on a [Labor Scope](https://www.ericasynths.lv/edu-diy-labor-scope-
 **This unofficial version is developed and tested on hardware version 4 (board v4.0, EDUSCP4).** It works
 there from RAM and from the flash. It has not been tried on older boards.
 
-The firmware version is now 1.01, and the Scope shows that under Settings. The original is 1.0. The tag
-`exact-copy` does the same as the original, bugs included, but for the differences listed below.
+There are two lines. The Scope shows its version under Settings; the original is 1.0.
+
+- **Version 5** (this branch) goes further than the original: its settings are in sync with the
+  computer, and it sends every sample. It passes all tests on the computer and in an emulator, but has
+  not been on a real Scope yet.
+- **Version 1** stays close to the original. 1.01 (tag `v1.01`) works on a real Scope. 1.02 (branch
+  `version-1`) also repairs the Scope Width, see below. The tag `exact-copy` does the same as the
+  original, bugs included, but for the differences listed below.
 
 - `rust/scope-core`: all behaviour, without hardware. Every screen and menu, the measurements, the
   settings, the files, and the program around them.
 - `rust/scope-firmware`: the drivers for the chip. It builds in two variants, see below.
 - `rust/littlefs-rust-core`: the file system, with four faults of the published version repaired.
-- `rust/labor-scope`: a program for the computer.
+- `rust/scope-protocol`: the messages between the Scope and the computer.
+- `rust/labor-scope`: a program for the computer, for Windows, Linux and macOS: a window, a view in
+  the terminal, a command line and an MCP server.
+- `rust/labor-scope-python`: the same for Python, see its [README](rust/labor-scope-python/README.md).
 
 ## On the computer
 
 `rust/labor-scope` shows and records the three channels on a computer over USB. It works with the
-original firmware: nothing on the Scope changes. On a real Scope it has been tested with a 1.5 kHz
-sine on channel 1 so far, at Range 5 V, Time 1 ms and Scope Width x1: the volts and the frequency
+original firmware: nothing on the Scope changes. With that, it has been tested on a real Scope with a
+1.5 kHz sine on channel 1 so far, at Range 5 V, Time 1 ms and Scope Width x1: the volts and the frequency
 are the same as on the Scope. It reads 60 to 120 pictures per second there. At Time 500 ms a
 recording of a 3.3 Hz sine was one unbroken wave for 40 seconds. The ranges from 5 V to 1 V, an
 offset, channel 2, Time 1 to 20 ms and Width x1 to x4 were also right. Channel 3 has no input of its
@@ -34,16 +43,37 @@ own: it is the audio output of the Labor, so its height follows the volume there
     cargo run --release                           # the window, with a connected Scope
     cargo run --release -- watch                  # live in the terminal, with settings and recording
     cargo run --release -- measure --json         # one measurement
-    cargo run --release -- record take.csv        # record until Ctrl+C
+    cargo run --release -- record take.csv        # record until Ctrl+C, or to a .wav file
+    cargo run --release -- settings               # all settings of the Scope (version 5)
+    cargo run --release -- set time=5 range2=1V   # change them (version 5)
     cargo run --release -- mcp                    # MCP server, for AI assistants
 
-- Open the Scope screen on the Labor Scope: only then does it send new pictures.
+Open the Scope screen on the Labor Scope: only then does it send new pictures. `--no-default-features`
+builds the program without the window.
+
+On Linux the window needs the development files of Wayland, xkbcommon (with its X11 part), XCB and
+fontconfig; `.github/workflows/ci.yml` has the names for Ubuntu. If the port may not be opened, add
+yourself to the group that owns it, mostly `dialout`, and log in again. The program has not run on a Mac
+with a Scope yet.
+
+### With firmware version 5
+
+- A setting that changes on the computer changes on the Scope at once, and the other way round.
+- A recording has every sample of all three channels, 48048 a second, in volts at the inputs: range,
+  offset and coupling do not change it, and it works on every screen of the Scope. A `.wav` file holds
+  volts / 10, so that 10 V is full scale, and at most 2 hours. Samples that are missing after all are
+  counted, and filled up in a `.wav` file.
+- The Scope holds its picture while it is read, so the channels always belong together.
+- A Scope Width chosen on the computer is saved the next time you leave the Settings screen on the Scope.
+
+### With the original firmware, and version 1
+
 - The Scope does not send its settings. Give the same Range, Offset and Time as on the Scope, or
   the volts and times are wrong. If it is stopped: as they were when it stopped. The Width shows in
   the picture, unless the Scope used a larger one since it was switched on.
-- Switch the Scope off and on after changing Scope Width from x1 to x4. Its firmware only reserves
-  memory for the old Width at power-on, so until then the left quarter shows a later part of the
-  signal.
+- Switch the Scope off and on after choosing a larger Scope Width. The original only reserves memory for
+  the old Width at power-on, so until then the left part shows a later part of the signal. Version 1.02
+  does not need this.
 - The Scope does not hold its picture while it is read, and at fast Time settings it makes new ones
   faster than it sends them. The channels are then from different moments. At Time 1 ms and up to
   Width x2 each channel is still one picture, otherwise it can show parts of two. The program says
@@ -53,16 +83,17 @@ own: it is the audio output of the Labor, so its height follows the volume there
 - A mean, RMS or frequency is left out when the Time setting is too slow for the signal.
 - It sends separate pictures with gaps between them, so a recording is a CSV file with pictures,
   not continuous sound. One picture can also be saved as a WAV file.
-- `--no-default-features` builds it without the window.
 
-In the window: turn a knob by dragging, scrolling or with the arrow keys, click a jack to show or
-hide its channel. Keys: R record, S save the picture, H hold, O overlay, 1 to 3 channels.
+### In the window
 
-With firmware version 5 a knob or switch changes the Scope at once, and the other way round. R then
-records all channels without gaps, to a `.wav` file and to the screen, for at most 20 minutes. Look
-through it with the wheel (zoom), by dragging or with shift and the wheel (move), and with the keys
-+, -, left, right and A (all). Shift and drag selects a part. The table then measures that part, and
-S saves it as `.wav`, or Shift+S as `.csv`. V switches between live and the recording.
+Turn a knob by dragging, scrolling or with the arrow keys. Click a channel to show or hide it. Keys:
+R record, S save the picture, H hold, O overlay, 1 to 3 channels.
+
+With firmware version 5, R records all channels without gaps, to a `.wav` file and to the screen, for
+at most 20 minutes. Look through it with the wheel (zoom), by dragging or with shift and the wheel
+(move), and with the keys +, -, left, right and A (all). Shift and drag selects a part. The table then
+measures that part, and S saves it as `.wav`, or Shift+S as `.csv`. V switches between live and the
+recording.
 
 ## On the Scope
 
@@ -86,7 +117,8 @@ the 2 MB first.
 ## Files that are not in this repository
 
 Fonts, pictures and test recordings come from Erica Synths' firmware, so they are not included.
-Without them the code does not build. You need your own backup of a Scope with firmware v1.0:
+Without them the firmware does not build; the programs for the computer do. You need your own backup
+of a Scope with firmware v1.0:
 
     python -I rust/extract_assets.py dump/labor_scope_backup.bin rust/scope-core/assets
 
@@ -102,10 +134,23 @@ program of `rust/scope-firmware`, with its interrupts and DMA.
     cd ../usb-test
     cargo test
 
-This replays the recordings. Every result and every pixel must be the same as the original's, and
-every byte that it writes to the flash.
+The other folders in `rust` have their own tests, also with `cargo test`. GitHub tests and builds the
+programs for the computer on Windows, Linux and macOS with every push (`.github/workflows/ci.yml`). It
+cannot do that for the firmware, as the files above are missing there.
+
+The tests of `scope-core` replay the recordings. Every result and every pixel must be the same as the
+original's, and every byte that it writes to the flash.
 
 ## Known differences from the original
+
+New in version 5:
+
+- It answers extra requests over USB, for the settings and for every sample. During a recording the
+  display may be drawn a little less often. The requests of the original still work as before.
+- A larger Scope Width is right at once. The original shows a later part of the signal at the left
+  until the next start. (Also in 1.02.)
+
+In all versions:
 
 - Brightness 0 also works after a restart. The original saves it, but leaves the display bright until
   the setting changes. Fixed after the tag `exact-copy`.
