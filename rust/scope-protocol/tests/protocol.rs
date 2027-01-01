@@ -62,7 +62,7 @@ fn settings() {
     }
 }
 
-/// The first version 5 only had the settings of the scope screen, and zeros after them.
+/// The first version 2 only had the settings of the scope screen, and zeros after them.
 #[test]
 fn an_older_version_is_known() {
     let picture = Picture { count: 1, time: 1, width: 128, ranges: [0; _], offsets: [0; _] };

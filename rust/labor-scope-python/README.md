@@ -35,7 +35,7 @@ underscore where that has a hyphen, as in `scope.set(lissajous_time=500)`.
 
 ## Original firmware
 
-Changing settings, recording and live samples need the version 5 firmware. With the original one
+Changing settings, recording and live samples need the version 2 firmware. With the original one
 `scope.settings` is None, and only `read` works. That firmware does not send its settings either, so
 say them yourself:
 

@@ -1,6 +1,6 @@
 [package]
 name = "labor-scope-python"
-version = "5.0.0"
+version = "2.0.0"
 edition = "2024"
 description = "Shows and records the channels of a Labor Scope in Python"
 publish = false

@@ -233,7 +233,7 @@ impl State {
         wanted.map(|(_, value)| *value).or_else(|| Some(self.settings?.get(setting)))
     }
 
-    /// The newest version 5, which has all screens of the Scope.
+    /// The newest version 2, which has all screens of the Scope.
     pub fn complete(&self) -> bool {
         self.settings.is_some_and(|settings| settings.is_complete())
     }
@@ -257,7 +257,7 @@ impl State {
         if self.changed.elapsed() <= picture * 2 + RETRY * 3 {
             return None;
         }
-        // Only the newest version 5 says which screen it shows.
+        // Only the newest version 2 says which screen it shows.
         let complete = self.complete();
         let text = match (self.value(Setting::Run), self.value(Setting::Mode)) {
             // The window shows that it is stopped.
@@ -784,7 +784,7 @@ mod tests {
         lock(&s.0).recv().unwrap_or_else(|_| Err(io::Error::other("Gone.")))
     });
 
-    /// What the test sees and changes of a Scope with version 5.
+    /// What the test sees and changes of a Scope with version 2.
     struct Inside {
         settings: Settings,
         changes: Vec<(Setting, i16)>,
@@ -821,7 +821,7 @@ mod tests {
             })))
         }
 
-        /// With the newest version 5, which has all screens.
+        /// With the newest version 2, which has all screens.
         fn complete() -> Self {
             let scope = Self::new();
             {
@@ -1260,7 +1260,7 @@ mod tests {
         assert!(text(&state).starts_with("No new picture."));
         // One picture takes 11 seconds here.
         assert_eq!(state.message(&Setup { time_ms: 1000, ..Setup::default() }), None);
-        // Version 5 tells why.
+        // Version 2 tells why.
         state.settings = Some(lock(&Synced::new().0).settings);
         assert_eq!(state.message(&Setup::default()), None, "it is stopped");
         state.wanted = vec![(Setting::Run, 1), (Setting::Mode, 1)];

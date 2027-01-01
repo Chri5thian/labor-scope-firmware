@@ -132,7 +132,7 @@ pub enum Setting {
     Offset(u8),
     /// Of a channel: 0 is DC, 1 is AC.
     Coupling(u8),
-    /// What the Scope shows, by the number of [`Screen`]. 0 if the Scope has an older version 5,
+    /// What the Scope shows, by the number of [`Screen`]. 0 if the Scope has an older version 2,
     /// which does not know this and all that follow.
     Screen,
     /// 0 is stopped.
@@ -313,7 +313,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Start of the answer. The last byte is for its layout.
+    /// Start of the answer. The last byte is for its layout. The 5 is an earlier name of version 2.
     const START: [u8; 4] = *b"LS5\x01";
     /// Its end, so that it cannot be a picture of the original firmware by chance.
     const END: [u8; 4] = *b"5SL\x01";

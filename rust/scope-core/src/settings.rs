@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// Of this program.
-pub const VERSION: [u8; 2] = [5, 0];
+pub const VERSION: [u8; 2] = [2, 0];
 const IDLE: [&str; 11] = ["Off", "10s", "30s", "1m", "2m", "5m", "10m", "15m", "20m", "25m", "30m"];
 const IDLE_MS: [u32; 11] = [
     0, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_200_000, 1_500_000, 1_800_000,
@@ -196,7 +196,7 @@ pub struct SettingsView {
 impl SettingsView {
     pub const fn new() -> Self {
         let list = List { selected: 0, first: 0, place: Glide::new() };
-        Self { list, editing: false, version: "v5.0" }
+        Self { list, editing: false, version: "v2.0" }
     }
 
     pub fn event(

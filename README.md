@@ -12,7 +12,7 @@ there from RAM and from the flash. It has not been tried on older boards.
 
 There are two lines. The Scope shows its version under Settings; the original is 1.0.
 
-- **Version 5** (this branch) goes further than the original: its settings are in sync with the
+- **Version 2** (this branch) goes further than the original: its settings are in sync with the
   computer, and it sends every sample. It passes all tests on the computer and in an emulator, but has
   not been on a real Scope yet.
 - **Version 1** stays close to the original. 1.01 (tag `v1.01`) works on a real Scope. 1.02 (branch
@@ -44,8 +44,8 @@ own: it is the audio output of the Labor, so its height follows the volume there
     cargo run --release -- watch                  # live in the terminal, with settings and recording
     cargo run --release -- measure --json         # one measurement
     cargo run --release -- record take.csv        # record until Ctrl+C, or to a .wav file
-    cargo run --release -- settings               # all settings of the Scope (version 5)
-    cargo run --release -- set time=5 range2=1V   # change them (version 5)
+    cargo run --release -- settings               # all settings of the Scope (version 2)
+    cargo run --release -- set time=5 range2=1V   # change them (version 2)
     cargo run --release -- mcp                    # MCP server, for AI assistants
 
 Open the Scope screen on the Labor Scope: only then does it send new pictures. `--no-default-features`
@@ -72,7 +72,7 @@ fontconfig; `.github/workflows/ci.yml` has the names for Ubuntu. If the port may
 yourself to the group that owns it, mostly `dialout`, and log in again. The program has not run on a Mac
 with a Scope yet.
 
-### With firmware version 5
+### With firmware version 2
 
 - A setting that changes on the computer changes on the Scope at once, and the other way round.
 - A recording has every sample of all three channels, 48048 a second, in volts at the inputs: range,
@@ -106,7 +106,7 @@ Turn a knob by dragging, scrolling or with the arrow keys. Click it with the rig
 reset it or to type a value. Click a channel to show or hide it. Keys:
 R record, S save the picture, H hold, O overlay, 1 to 3 channels.
 
-With firmware version 5, R records all channels without gaps, to a `.wav` file and to the screen, for
+With firmware version 2, R records all channels without gaps, to a `.wav` file and to the screen, for
 at most 20 minutes. Look through it with the wheel (zoom), by dragging or with shift and the wheel
 (move), and with the keys +, -, left, right and A (all). Shift and drag selects a part. The table then
 measures that part, and S saves it as `.wav`, or Shift+S as `.csv`. V switches between live and the
@@ -160,7 +160,7 @@ original's, and every byte that it writes to the flash.
 
 ## Known differences from the original
 
-New in version 5:
+New in version 2:
 
 - It answers extra requests over USB, for the settings and for every sample. During a recording the
   display may be drawn a little less often. The requests of the original still work as before.

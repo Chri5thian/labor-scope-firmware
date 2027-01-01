@@ -1678,7 +1678,7 @@ mod tests {
         assert!(lissajous.contains("10V") && lissajous.contains("right"), "{lissajous}");
         let settings = shown(Screen::Settings);
         assert!(settings.contains("brightness") && settings.contains("V4"), "{settings}");
-        assert!(settings.contains("5.0"), "{settings}");
+        assert!(settings.contains("2.0"), "{settings}");
         shown(Screen::Scope);
         wait_for(&feed, |state| state.meters.is_none());
     }
@@ -1695,7 +1695,7 @@ mod tests {
         settings.set(Setting::Screen, Screen::Tuner as i16);
         state.follow(Some(settings));
         assert_eq!(state.screen, Screen::Tuner);
-        // An older version 5 only tells about its scope screen, and the original nothing at all.
+        // An older version 2 only tells about its scope screen, and the original nothing at all.
         settings.set(Setting::Screen, 0);
         for older in [Some(settings), None] {
             state.screen = Screen::Tuner;

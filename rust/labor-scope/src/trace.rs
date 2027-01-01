@@ -1,5 +1,5 @@
 //! What the Scope sends: the picture on its scope screen, as the lowest and highest value per
-//! column. The range, offset and time are not in it. Version 5 sends them apart, and for the
+//! column. The range, offset and time are not in it. Version 2 sends them apart, and for the
 //! original firmware the user has to say them: [`Setup`].
 
 use rmcp::schemars;

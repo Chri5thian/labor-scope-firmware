@@ -213,7 +213,7 @@ impl Connection {
 
 /// The original firmware does not send these. If it is stopped: as they were when it stopped.
 #[derive(Clone, Debug, Args)]
-#[command(next_help_heading = "What the original firmware is set to. Version 5 says it itself")]
+#[command(next_help_heading = "What the original firmware is set to. Version 2 says it itself")]
 struct Settings {
     /// Range: 5V, 4V, 3V, 2V, 1V, 500mV, 200mV or 100mV. One, or one per channel: 5V,1V,1V
     #[arg(long, global = true, value_delimiter = ',', default_value = "5V", value_parser = range)]
@@ -476,7 +476,7 @@ fn set(connection: &Connection, changes: &[(Setting, i16)]) -> io::Result<()> {
 }
 
 fn original() -> io::Error {
-    let why = "This Scope has its original firmware, which does not send its settings. Version 5 \
+    let why = "This Scope has its original firmware, which does not send its settings. Version 2 \
                does.";
     io::Error::new(io::ErrorKind::Unsupported, why)
 }
@@ -489,8 +489,8 @@ fn complete(source: &mut Source) -> io::Result<settings::Settings> {
 fn only_complete(settings: Option<settings::Settings>) -> io::Result<settings::Settings> {
     let settings = settings.ok_or_else(original)?;
     settings.is_complete().then_some(settings).ok_or_else(|| {
-        let why = "The firmware of this Scope is an older version 5, which the computer can only ask \
-                   about its scope screen. Install the newest one.";
+        let why = "This Scope has an early version 2, which calls itself v5.0. The computer can only use \
+                   its scope screen. Install the newest firmware.";
         io::Error::new(io::ErrorKind::Unsupported, why)
     })
 }
@@ -733,7 +733,7 @@ fn print_settings(settings: &settings::Settings, json: bool) -> io::Result<()> {
             None => vec![name.to_owned()],
         });
         let known: Vec<_> = all.filter_map(|name| values.get_key_value(&name)).collect();
-        // An older version 5 only has those of its scope screen.
+        // An older version 2 only has those of its scope screen.
         if !known.is_empty() {
             writeln!(io::stdout(), "{title}")?;
             known.into_iter().try_for_each(|(name, value)| line(name, value))?;
@@ -755,7 +755,11 @@ fn print_settings(settings: &settings::Settings, json: bool) -> io::Result<()> {
 
 pub fn firmware(settings: &settings::Settings) -> String {
     let [major, minor] = settings.device.version;
-    if major == 0 { "an older version 5".into() } else { format!("{major}.{minor}") }
+    if major == 0 {
+        "an early version 2, which calls itself v5.0".into()
+    } else {
+        format!("{major}.{minor}")
+    }
 }
 
 fn one(trace: &Trace, setup: &Setup) -> Recorded {
@@ -972,6 +976,6 @@ mod tests {
         assert!(why(None).contains("original firmware"));
         let mut older = Source::demo().settings().unwrap().unwrap();
         older.set(Setting::Screen, 0);
-        assert!(why(Some(older)).contains("older version 5"));
+        assert!(why(Some(older)).contains("early version 2"));
     }
 }

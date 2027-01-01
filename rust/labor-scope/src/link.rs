@@ -1,5 +1,5 @@
 //! The connection. The Scope's USB serial port answers a request of 8 bytes with one part of 768
-//! bytes. The original firmware only sends its picture. Version 5 also sends and changes its
+//! bytes. The original firmware only sends its picture. Version 2 also sends and changes its
 //! settings, and records.
 
 use std::{
@@ -43,7 +43,7 @@ fn is_scope(kind: &SerialPortType) -> bool {
 /// Where pictures come from.
 pub enum Source {
     Usb(Link<Box<dyn SerialPort>>),
-    Demo(Demo),
+    Demo(Box<Demo>),
 }
 
 impl Source {
@@ -85,7 +85,7 @@ impl Source {
     }
 
     pub fn demo() -> Self {
-        Self::Demo(Demo::new())
+        Self::Demo(Box::new(Demo::new()))
     }
 
     pub fn read(&mut self) -> io::Result<Trace> {
@@ -308,13 +308,13 @@ impl<P: Read + Write> Link<P> {
         self.with(work, |_| Err(original("change its settings from the computer")))
     }
 
-    /// The settings of a Scope that has those of all screens. The first version 5 does not answer
+    /// The settings of a Scope that has those of all screens. The first version 2 does not answer
     /// any request about the others.
     fn ask_complete(&mut self) -> io::Result<Settings> {
         let settings = self.ask_settings(Request::Settings)?;
         settings.is_complete().then_some(settings).ok_or_else(|| {
-            let why = "The firmware of this Scope is an older version 5, which the computer can only \
-                       ask about its scope screen. Install the newest one.";
+            let why = "This Scope has an early version 2, which calls itself v5.0. The computer can only \
+                       use its scope screen. Install the newest firmware.";
             io::Error::new(io::ErrorKind::Unsupported, why)
         })
     }
@@ -366,7 +366,7 @@ impl<P: Read + Write> Link<P> {
 
     fn start(&mut self, mut request: Request) -> io::Result<()> {
         let work = |link: &mut Self| {
-            // The first version 5 never saves a file by itself, so there it is the same.
+            // The first version 2 never saves a file by itself, so there it is the same.
             if !link.ask_settings(Request::Settings)?.is_complete() {
                 request = Request::Record;
             }
@@ -496,7 +496,7 @@ fn strange() -> io::Error {
 }
 
 fn original(what: &str) -> io::Error {
-    let why = format!("This Scope has its original firmware, which cannot {what}. Version 5 can.");
+    let why = format!("This Scope has its original firmware, which cannot {what}. Version 2 can.");
     io::Error::new(io::ErrorKind::Unsupported, why)
 }
 
@@ -530,7 +530,7 @@ impl Demo {
         };
         let (ranges, offsets) = ([0; CHANNELS], [0; CHANNELS]);
         let picture = Picture { count: 0, time: 1, width: COLUMNS as i16, ranges, offsets };
-        let device = Device { states: 0, board: 4, version: [5, 0] };
+        let device = Device { states: 0, board: 4, version: [2, 0] };
         let settings = Settings::new(first, picture, device);
         let states = [None; STATES as usize];
         Self { start: Instant::now(), settings, last: None, recording: None, states }

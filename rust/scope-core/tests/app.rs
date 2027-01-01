@@ -871,7 +871,7 @@ fn the_computer_saves_and_loads_states() {
     let mut next = Device::new(d.disk);
     next.app.find_states(&mut next.disk);
     let device = next.settings(Request::Settings).device;
-    assert_eq!((device.states, device.board, device.version), (0b100, 4, [5, 0]));
+    assert_eq!((device.states, device.board, device.version), (0b100, 4, [2, 0]));
 }
 
 #[test]

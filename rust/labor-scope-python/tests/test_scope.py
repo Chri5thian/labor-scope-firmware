@@ -84,7 +84,7 @@ def test_picture(scope):
     assert repr(saw).startswith("Measurement(min=-") and "clipped=False" in repr(saw)
 
     scope.set(width=128, time=32, range1="100mV")
-    picture = scope.read(time=1)  # version 5 knows better
+    picture = scope.read(time=1)  # version 2 knows better
     assert picture.low.shape == (3, 128)
     assert picture.time[1] == pytest.approx(32 / RATE)
     assert picture.measure()[0].clipped and (picture.high[1] - picture.low[1]).min() > 1

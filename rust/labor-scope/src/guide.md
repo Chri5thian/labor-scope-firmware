@@ -509,8 +509,8 @@ Calibration and factory reset are only done at the Scope itself. It comes calibr
 voltmeter, when 0 V or 5 V is clearly wrong. It needs 0 V, and about -5 V and +5 V. CV SOURCE can give these. Type in
 what the voltmeter says, not what the Scope says.
 
-Firmware. Version 5 is the unofficial one that goes with this program. It sends its settings. With the first version 5,
-only those of the scope screen are there. The original firmware sends none: then ask the user for Range, Offset and
+Firmware. Version 2 is the unofficial one that goes with this program. It sends its settings. An early version 2, which
+calls itself v5.0, only has those of the scope screen. The original firmware sends none: then ask the user for Range, Offset and
 Time, or volts and hertz come out wrong.
 
 ## measuring: Recipes with this server
@@ -571,7 +571,7 @@ Lissajous, to compare phase. Put the signal before a circuit on IN1 and after it
    if both are sines and equally high (general).
 4. The points from this server are volts at the inputs, whatever the range and offset are.
 
-Record. Give the tool record a full path to a .wav or .csv file and a number of seconds. With version 5 it holds every
+Record. Give the tool record a full path to a .wav or .csv file and a number of seconds. With version 2 it holds every
 sample of all three channels, 48048 a second. In a .wav, full scale is 10 V. It works on every screen of the Scope. Use
 it for something that the user does by hand, such as turning a knob. The tool only answers when it is done, so first
 tell the user what to do and for how long, and then start. Frequencies above about 24 kHz cannot be seen or recorded,

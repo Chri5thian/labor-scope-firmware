@@ -383,7 +383,7 @@ impl Panel {
     fn follow(&mut self) {
         let state = self.feed.state();
         if state.connected() {
-            // Only the newest version 5 says where it is.
+            // Only the newest version 2 says where it is.
             let screen = state.value(Setting::Screen).filter(|_| state.complete());
             let screen = screen.map_or(Some(Screen::Scope), views::followed);
             if let Some(screen) = screen.filter(|screen| *screen != self.screen) {

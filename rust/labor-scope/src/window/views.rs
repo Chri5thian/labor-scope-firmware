@@ -100,7 +100,7 @@ impl Panel {
         if !self.note.1 {
             self.note = ("".into(), false);
         }
-        // Only the newest version 5 can open another one.
+        // Only the newest version 2 can open another one.
         if self.feed.state().complete() {
             self.set(Setting::Screen, screen as i16, cx);
         }
@@ -111,7 +111,7 @@ impl Panel {
     pub fn tabs(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let plays = self.plays(state);
         let why = if state.connected() {
-            "This needs the newest version 5 on the Labor Scope"
+            "This needs the newest version 2 on the Labor Scope"
         } else {
             "There is no Scope yet"
         };
@@ -799,7 +799,7 @@ mod tests {
         for other in [Screen::Menu, Screen::Calibration, Screen::ScreenSaver, Screen::Welcome] {
             assert_eq!(followed(other as i16), None);
         }
-        assert_eq!(followed(0), None, "the first version 5 does not say");
+        assert_eq!(followed(0), None, "the first version 2 does not say");
         let needed: Vec<_> = SCREENS.into_iter().filter(|(s, _)| measures(*s)).collect();
         assert_eq!(needed.len(), 4);
     }

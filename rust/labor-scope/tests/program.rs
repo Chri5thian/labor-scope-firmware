@@ -171,7 +171,7 @@ fn mcp_server() {
     let about = &settings["structuredContent"];
     assert_eq!(
         (&about["filled_states"], &about["firmware"]),
-        (&serde_json::json!([]), &"5.0".into())
+        (&serde_json::json!([]), &"2.0".into())
     );
     let saved = call(15, "save_state", serde_json::json!({"number": 2}));
     assert_eq!(saved["structuredContent"]["filled_states"], serde_json::json!([2]), "{saved}");

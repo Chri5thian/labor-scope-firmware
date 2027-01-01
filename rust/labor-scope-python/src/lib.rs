@@ -189,7 +189,7 @@ impl Scope {
     ///
     /// The original firmware does not send its settings, so give them here: `range` and `offset`
     /// (one, or one per channel), `time` in milliseconds and `width` in columns. Without them it
-    /// counts as set to 5V, 0, 1 and 512. Version 5 knows better, and does not look at them.
+    /// counts as set to 5V, 0, 1 and 512. Version 2 knows better, and does not look at them.
     #[pyo3(signature = (*, range=None, offset=None, time=None, width=None))]
     fn read(
         &self,

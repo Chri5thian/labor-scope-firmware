@@ -1,4 +1,4 @@
-# Tests and builds the programs for the computer on every push. A tag such as v5.0 also makes a draft of
+# Tests and builds the programs for the computer on every push. A tag such as v2.0 also makes a draft of
 # a release with them, which only becomes public when it is published by hand.
 #
 # The firmware itself cannot be built or tested here: that needs the fonts and pictures of Erica Synths, and

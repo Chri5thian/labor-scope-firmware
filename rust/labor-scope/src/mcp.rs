@@ -43,7 +43,7 @@ struct Server {
 }
 
 /// Only for a Scope with the original firmware, which does not send its settings: copy them from its
-/// screen. Version 5 says them itself, and then these do nothing. What is left out is as given on
+/// screen. Version 2 says them itself, and then these do nothing. What is left out is as given on
 /// the command line of this server, or else the Scope's start setting.
 #[derive(Deserialize, JsonSchema)]
 struct Settings {

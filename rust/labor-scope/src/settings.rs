@@ -209,7 +209,7 @@ pub fn all(settings: &Settings) -> impl Iterator<Item = (String, String)> {
         .map(|setting| (name(setting), text(setting, settings.get(setting))))
 }
 
-/// Whether the first version 5 does not have this setting, see [`Settings::is_complete`].
+/// Whether the first version 2 does not have this setting, see [`Settings::is_complete`].
 pub fn needs_complete(setting: Setting) -> bool {
     let first = Setting::ALL.iter().position(|&s| s == Setting::Screen);
     Setting::ALL.iter().position(|&s| s == setting) >= first
