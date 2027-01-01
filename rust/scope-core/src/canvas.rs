@@ -174,10 +174,10 @@ impl Canvas {
     pub fn circle(&mut self, x: i16, y: i16, radius: i16, on: bool) {
         for (a, b) in core::iter::once((0, radius)).chain(arc(radius)) {
             for (a, b) in [(a, b), (b, a)] {
-                self.set(x - a, y - b, on);
-                self.set(x + a, y - b, on);
-                self.set(x - a, y + b, on);
-                self.set(x + a, y + b, on);
+                for x in [x.wrapping_sub(a), x.wrapping_add(a)] {
+                    self.set(x, y - b, on);
+                    self.set(x, y + b, on);
+                }
             }
         }
     }

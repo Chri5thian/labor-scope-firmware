@@ -49,7 +49,7 @@ fn replay(name: &str) {
         let mut ac = [false; 3];
         let width = |scope: &mut Scope, setting: u8| {
             scope.width = 128 << setting;
-            scope.pretrigger = scope.width / 2;
+            scope.pretrigger = (scope.width / 2) as i16;
         };
         width(&mut scope, t.u8());
         let preset = t.u8() != 0;

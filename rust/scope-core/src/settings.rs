@@ -57,6 +57,10 @@ impl Settings {
     /// First number of the settings file, for its layout.
     const LAYOUT: u32 = 1;
 
+    pub const fn new() -> Self {
+        Self([70, 0, 0, 0, 2, 0])
+    }
+
     /// The contents of the settings file.
     pub fn to_bytes(&self) -> [u8; 12] {
         let mut bytes = [0; 12];
@@ -68,7 +72,9 @@ impl Settings {
     pub fn from_bytes(bytes: &[u8; 12]) -> Option<Self> {
         let [a, b, c, d, values @ ..] = *bytes;
         let valid = u32::from_le_bytes([a, b, c, d]) == Self::LAYOUT;
-        valid.then(|| Self(core::array::from_fn(|i| values[i].min(LAST_VALUE[i]))))
+        // Past the end of a table the original reads other data. The brightness has no table.
+        let limit = |i: usize| if i == 0 { values[0] } else { values[i].min(LAST_VALUE[i]) };
+        valid.then(|| Self(core::array::from_fn(limit)))
     }
 
     /// Percent.
@@ -101,7 +107,7 @@ impl Settings {
             Item::NoTrigger => scope.roll_from = NO_TRIGGER_FROM[value as usize] - 1,
             Item::ScopeWidth => {
                 scope.width = WIDTHS[value as usize];
-                scope.pretrigger = scope.width / 2;
+                scope.pretrigger = (scope.width / 2) as i16;
             }
             _ => {}
         }
@@ -131,7 +137,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self([70, 0, 0, 0, 2, 0])
+        Self::new()
     }
 }
 

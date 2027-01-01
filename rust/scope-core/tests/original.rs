@@ -55,7 +55,7 @@ fn scope_settings(t: &mut Tape, s: &mut Scope) {
     s.edge = [Edge::Rising, Edge::Falling, Edge::Both][t.u8() as usize];
     s.level_mv = t.i16();
     s.hysteresis_mv = t.i16();
-    s.pretrigger = t.u16();
+    s.pretrigger = t.u16() as i16;
     for ch in &mut s.channels {
         ch.range = t.range();
     }

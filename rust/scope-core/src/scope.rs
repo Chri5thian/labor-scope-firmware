@@ -138,7 +138,8 @@ impl Channel {
         self.stats.range.add(v);
         self.stats.sum += v as f32;
         self.stats.sum_sq += (v as i32 * v as i32) as f32;
-        self.stats.count += 1;
+        // Runs over after a day without a new screen.
+        self.stats.count = self.stats.count.wrapping_add(1);
     }
 
     fn end_column(&mut self, pos: usize) {
@@ -165,8 +166,8 @@ pub struct Scope {
     pub edge: Edge,
     pub level_mv: i16,
     pub hysteresis_mv: i16,
-    /// Columns shown before the trigger.
-    pub pretrigger: u16,
+    /// Columns shown before the trigger. Only a damaged state file makes it negative.
+    pub pretrigger: i16,
     captured_pretrigger: i16,
     pub running: bool,
     ready: bool,
@@ -196,7 +197,7 @@ impl Scope {
             edge: Edge::Rising,
             level_mv: 0,
             hysteresis_mv: 50,
-            pretrigger: MAX_WIDTH as u16 / 2,
+            pretrigger: MAX_WIDTH as i16 / 2,
             captured_pretrigger: MAX_WIDTH as i16 / 2,
             running: true,
             ready: false,
@@ -217,8 +218,8 @@ impl Scope {
     pub fn start(&mut self) {
         self.running = true;
         self.kept = 2 * self.width as u32;
-        self.pretrigger = self.width / 2;
-        self.captured_pretrigger = self.pretrigger as i16;
+        self.pretrigger = (self.width / 2) as i16;
+        self.captured_pretrigger = self.pretrigger;
     }
 
     pub fn run(&mut self) {
@@ -270,7 +271,7 @@ impl Scope {
         if self.mode == Mode::Single { self.stop() } else { self.trigger = Trigger::Idle }
     }
 
-    /// Feed one sample per channel. Runs in the sample interrupt.
+    /// Feed one sample per channel.
     pub fn push(&mut self, frame: Frame) {
         for (ch, v) in self.channels.iter_mut().zip(frame) {
             ch.sample(v, self.tick as u16);
@@ -319,7 +320,7 @@ impl Scope {
             // Still below 0 with the trigger far to the right: the original then reads other data.
             self.copy_column(from.rem_euclid(RING as i32) as usize, before as usize);
         }
-        if fits {
+        if fits && after >= 0 {
             self.copy_column(pos, after as usize);
         }
         if before >= 0 || fits { self.column += 1 } else { self.finish() }
@@ -390,7 +391,7 @@ impl Scope {
                 self.trigger = Trigger::Fired;
                 self.column = 0;
                 self.fired_at = pos as u32;
-                self.captured_pretrigger = self.pretrigger as i16;
+                self.captured_pretrigger = self.pretrigger;
             }
         }
         self.last_mid = mid;

@@ -12,6 +12,8 @@ pub struct Held {
 }
 
 impl Held {
+    const ZERO: Self = Self { min: 0.0, max: 0.0, now: 0.0 };
+
     fn update(&mut self, now: f32, reset: bool) {
         self.now = now;
         self.min = if reset || now < self.min { now } else { self.min };
@@ -31,6 +33,17 @@ pub struct Voltmeter {
 }
 
 impl Voltmeter {
+    pub const fn new() -> Self {
+        Self {
+            mean: [Held::ZERO; CHANNELS],
+            rms: [Held::ZERO; CHANNELS],
+            reset: false,
+            sum: [0; CHANNELS],
+            sum_sq: [0.0; CHANNELS],
+            count: 0,
+        }
+    }
+
     pub fn push(&mut self, frame: Frame) {
         for (i, v) in frame.into_iter().enumerate() {
             let v = v as i32;

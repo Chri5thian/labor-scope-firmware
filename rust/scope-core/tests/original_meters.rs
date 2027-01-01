@@ -296,7 +296,7 @@ fn walk(name: &str) {
             tuner: Default::default(),
         };
         app.scope.1.width = 128 << t.u8();
-        app.scope.1.pretrigger = app.scope.1.width / 2;
+        app.scope.1.pretrigger = (app.scope.1.width / 2) as i16;
         let mut screen = Screen::Welcome as u8;
         let mut asked = None;
         let mut log = Vec::new();

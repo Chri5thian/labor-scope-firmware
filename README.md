@@ -6,20 +6,22 @@ Erica Synths x Moritz Klein EDU DIY Labor. Unofficial and unfinished.
 **There is no hardware code yet, so this cannot be put on a Scope.**
 
 Done in `rust/scope-core`: input calibration and AC coupling, scope capture and trigger, all
-screens with their menus, the settings, the calibration wizard and all drawing functions.
+screens with their menus, the settings, the calibration wizard and all drawing functions. Also the
+program around them (`app.rs`): power-on, the main loop, what goes in the files, and the USB and
+serial protocols.
 
-To do: the program around it, settings storage, USB, and the drivers for the inputs, knob,
-lights and display.
+To do: the file system in flash, and the drivers for the inputs, knob, lights, display, USB and
+serial port.
 
 ## On the computer
 
 `rust/labor-scope` shows and records the three channels on a computer over USB. It works with the
-original firmware: nothing on the Scope changes. On a real Scope it has been tested with a
-1.5 kHz sine on channel 1 so far, at Range 5 V, Time 1 ms and Scope Width x1: the volts and the
-frequency are the same as on the Scope. It reads 60 to 120 pictures per second there. At Time 500 ms
-a recording of a 3.3 Hz sine was one unbroken wave for 40 seconds. The ranges from 5 V to 1 V, an
-offset, channel 2, Time 1 to 20 ms and Width x1 to x4 were also right. Channel 3 has no input of its own: it is the audio
-output of the Labor, so its height follows the volume there.
+original firmware: nothing on the Scope changes. On a real Scope it has been tested with a 1.5 kHz
+sine on channel 1 so far, at Range 5 V, Time 1 ms and Scope Width x1: the volts and the frequency
+are the same as on the Scope. It reads 60 to 120 pictures per second there. At Time 500 ms a
+recording of a 3.3 Hz sine was one unbroken wave for 40 seconds. The ranges from 5 V to 1 V, an
+offset, channel 2, Time 1 to 20 ms and Width x1 to x4 were also right. Channel 3 has no input of its
+own: it is the audio output of the Labor, so its height follows the volume there.
 
     cd rust/labor-scope
     cargo run --release -- --demo                 # the window, with made-up signals
@@ -58,7 +60,8 @@ Without them the code does not build. You need your own backup of a Scope with f
     python -I rust/extract_assets.py dump/labor_scope_backup.bin rust/scope-core/assets
 
 The recordings in `rust/scope-core/tests/vectors` are made with `analysis/ghidra/EmuVec.java`,
-which runs the original functions in Ghidra's emulator.
+which runs the original functions in Ghidra's emulator. `EmuApp.java` runs the original's whole
+main program, from power-on.
 
 ## Test
 
@@ -73,5 +76,7 @@ This replays the recordings. Every result and every pixel must be the same as th
   measurements and then draws random spikes from other variables. This version does not.
 - Scope screen, stopped at a fine Time setting above 10 and then set to a preset: the original reads
   past its table of times. This version uses the slowest preset.
-- Spectrum screen, 16 or more knob steps at once on the highest frequency or the block size: the
-  result can be another one than the original's.
+- Settings or state file with values that no menu can set: the original uses them to read past its
+  tables. This version takes the last value of the table.
+- The original hangs when the brightness changes while a picture is still on its way to the display.
+  The program for the chip has to wait instead.

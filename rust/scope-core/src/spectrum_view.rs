@@ -91,9 +91,11 @@ impl SpectrumView {
         ac: &mut [bool; CHANNELS],
     ) {
         let switch = |on: bool| step(on as u8, steps, 1) == 1;
+        // As the original's shifts: by the low byte of the steps, and 0 when nothing is left.
+        let times = steps.unsigned_abs() & 0xff;
         let double = |value: u32| {
-            let times = steps.unsigned_abs().min(15);
-            if steps > 0 { value << times } else { value >> times }
+            let moved = if steps > 0 { value.checked_shl(times) } else { value.checked_shr(times) };
+            moved.unwrap_or(0)
         };
         match item {
             Item::Run if steps > 0 => spectrum.run(),
@@ -107,11 +109,13 @@ impl SpectrumView {
             Item::MagnitudeTop => self.volts = step(self.volts, steps, 10).max(1),
             Item::FrequencyScale => spectrum.log_frequency = switch(spectrum.log_frequency),
             Item::FrequencyMax => {
-                spectrum.max_frequency =
-                    double(spectrum.max_frequency).clamp(LOWEST_MAX_FREQUENCY, NYQUIST);
+                let max = if times < 16 { double(spectrum.max_frequency) } else { 0 };
+                spectrum.max_frequency = max.clamp(LOWEST_MAX_FREQUENCY, NYQUIST);
             }
             Item::BlockSize => {
-                spectrum.set_size(double(spectrum.wanted_size() as u32) as usize);
+                // Signed in the original, so the highest bit makes it the smallest.
+                let size = double(spectrum.wanted_size() as u32) as i32;
+                spectrum.set_size(size.max(0) as usize);
             }
             Item::Grid => self.grid = switch(self.grid),
             Item::Peak => {}
@@ -281,7 +285,8 @@ impl SpectrumView {
         out
     }
 
-    /// Values out of range are moved into it.
+    /// Values out of range are moved into it. As in the original, the highest frequency can become
+    /// lower than the menu allows.
     pub fn restore(
         &mut self,
         settings: &[u8; 17],
@@ -294,7 +299,7 @@ impl SpectrumView {
         spectrum.set_size(u32::from_le_bytes([s0, s1, s2, s3]) as usize);
         let max_frequency = u32::from_le_bytes([f0, f1, f2, f3]);
         if max_frequency <= NYQUIST {
-            spectrum.max_frequency = max_frequency.max(LOWEST_MAX_FREQUENCY);
+            spectrum.max_frequency = max_frequency;
         }
         self.channel = channel.min(CHANNELS as u8 - 1);
         spectrum.decibel = decibel != 0;

@@ -26,10 +26,11 @@ impl<const N: usize, const MS: u32> Glide<N, MS> {
     pub fn update(&mut self, time: u32) {
         const ONE: u32 = 0x10000;
         self.clock = time;
-        if !self.moving {
+        // As in `Slide`, a running move stands still when the clock runs over.
+        if !self.moving || time < self.started {
             return;
         }
-        let elapsed = time.wrapping_sub(self.started);
+        let elapsed = time - self.started;
         self.moving = elapsed < MS;
         let left = ONE - elapsed.min(MS) * ONE / MS;
         // Without any time elapsed this wraps to the end position, as in the original.

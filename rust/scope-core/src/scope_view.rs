@@ -6,7 +6,7 @@ use crate::{
     canvas::{Align, Canvas, Rotation},
     fma, label,
     menu::{Event, PopupStyle, Screen, Ui, step, step_wide},
-    scope::{Edge, Extremes, MAX_WIDTH, Mode, Scope, Stats, TIME_STEPS, TimeBase, Trigger},
+    scope::{Edge, Extremes, MAX_WIDTH, Mode, Range, Scope, Stats, TIME_STEPS, TimeBase, Trigger},
     text::Label,
 };
 
@@ -57,7 +57,15 @@ const ITEMS: [(Item, &str, &str); 15] = [
 /// Two channels to show together.
 pub(crate) const PAIRS: [(&str, [u8; 2]); 3] = [("1+2", [0, 1]), ("1+3", [0, 2]), ("2+3", [1, 2])];
 pub(crate) const GRIDS: [&str; 4] = ["Off", "Cross", "Dots", "On"];
+const MODES: [Mode; 3] = [Mode::Auto, Mode::Normal, Mode::Single];
+const EDGES: [Edge; 3] = [Edge::Rising, Edge::Falling, Edge::Both];
 const MEASUREMENTS: [&str; 5] = ["Vmin", "Vmax", "Vavg", "Vpp", "Vrms"];
+
+/// Size of the saved settings.
+pub const SAVED: usize = 36;
+/// The captured screens go over USB in this many parts of [`PART`] bytes.
+pub const PARTS: usize = 8;
+pub const PART: usize = 768;
 
 /// Where a trace is drawn: row of 0 V and pixels for full scale.
 #[derive(Clone, Copy)]
@@ -185,7 +193,6 @@ impl ScopeView {
             Item::Coupling => ac[ch] = step(ac[ch] as u8, steps, 1) == 1,
             Item::Show => self.show = step(self.show, steps, PAIRS.len() as u8),
             Item::Mode => {
-                const MODES: [Mode; 3] = [Mode::Auto, Mode::Normal, Mode::Single];
                 let old = scope.mode;
                 scope.mode = MODES[wide(old as u8, 2) as usize];
                 scope.unhold();
@@ -193,15 +200,11 @@ impl ScopeView {
                     scope.run();
                 }
             }
-            Item::Edge => {
-                const EDGES: [Edge; 3] = [Edge::Rising, Edge::Falling, Edge::Both];
-                scope.edge = EDGES[wide(scope.edge as u8, 2) as usize];
-            }
+            Item::Edge => scope.edge = EDGES[wide(scope.edge as u8, 2) as usize],
             Item::Level => scope.level_mv = step_mv(scope.level_mv, steps),
             Item::Source => scope.source = wide(scope.source, last_channel),
             Item::Pretrigger => {
-                scope.pretrigger =
-                    step_wide(scope.pretrigger as i16, steps, 0..=scope.width as i16) as u16;
+                scope.pretrigger = step_wide(scope.pretrigger, steps, 0..=scope.width as i16);
             }
             Item::Grid => self.grid = step(self.grid, steps, GRIDS.len() as u8 - 1),
             Item::Measure => {
@@ -341,7 +344,7 @@ impl ScopeView {
             _ => c.image(0, 61, &ARROW, 0, true, Rotation::ThreeQuarter),
         }
 
-        let x = scope.pretrigger as i16 + SCREEN / 2 - (scope.width / 2) as i16 - self.scroll;
+        let x = scope.pretrigger + SCREEN / 2 - (scope.width / 2) as i16 - self.scroll;
         match x {
             ..0 => c.image(0, 0, &ARROW, 0, true, Rotation::None),
             0..SCREEN => {
@@ -389,6 +392,63 @@ impl ScopeView {
                 label!("{name}\n{:5.2} V", mv as f32 / 1000.0)
             }
         }
+    }
+
+    /// Settings in the layout of the original's state file. Its unused bytes are 0.
+    pub fn save(&self, scope: &Scope, ac: &[bool; CHANNELS]) -> [u8; SAVED] {
+        let mut out = [0; SAVED];
+        for (ch, channel) in scope.channels.iter().enumerate() {
+            let [low, high] = channel.range.offset_mv.to_le_bytes();
+            let saved = [channel.range.gain, 0, low, high, ac[ch] as u8];
+            out[6 * ch..][..5].copy_from_slice(&saved);
+        }
+        out[20..24].copy_from_slice(&(scope.time.span() as u32).to_le_bytes());
+        out[24..26].copy_from_slice(&self.scroll.to_le_bytes());
+        out[26..28].copy_from_slice(&[self.channel, self.show]);
+        out[28..30].copy_from_slice(&scope.level_mv.to_le_bytes());
+        out[30..32].copy_from_slice(&scope.pretrigger.to_le_bytes());
+        out[32..].copy_from_slice(&[scope.mode as u8, scope.edge as u8, scope.source, self.grid]);
+        out
+    }
+
+    /// Takes over saved settings. Values that no menu can reach are limited. As in the original,
+    /// the scroll and trigger positions of a wider screen than the present one stay as they are,
+    /// and a stopped or waiting scope stays so.
+    pub fn restore(&mut self, saved: &[u8; SAVED], scope: &mut Scope, ac: &mut [bool; CHANNELS]) {
+        const SCROLL: i16 = (MAX_WIDTH as i16 - SCREEN) / 2;
+        let value = |i: usize| i16::from_le_bytes([saved[i], saved[i + 1]]);
+        for (ch, channel) in scope.channels.iter_mut().enumerate() {
+            let gain = saved[6 * ch].min(GAINS.len() as u8 - 1);
+            channel.range = Range { offset_mv: value(6 * ch + 2), gain };
+            ac[ch] = saved[6 * ch + 4] != 0;
+        }
+        scope.time = match scope.time {
+            TimeBase::Fine(_) => TimeBase::Fine(value(20).clamp(0, 1999) as u16),
+            // The first step that is long enough. Longer than all of them changes nothing.
+            TimeBase::Preset(old) => {
+                let step = TIME_STEPS.iter().position(|&span| value(20) as u16 <= span);
+                TimeBase::Preset(step.map_or(old, |i| i as u8))
+            }
+        };
+        self.scroll = value(24).clamp(-SCROLL, SCROLL);
+        self.channel = saved[26].min(CHANNELS as u8 - 1);
+        self.show = saved[27].min(PAIRS.len() as u8);
+        scope.level_mv = value(28);
+        scope.pretrigger = value(30).clamp(-(MAX_WIDTH as i16), MAX_WIDTH as i16);
+        scope.mode = MODES[saved[32].min(2) as usize];
+        scope.edge = EDGES[saved[33].min(2) as usize];
+        scope.source = saved[34].min(CHANNELS as u8 - 1);
+        self.grid = saved[35].min(GRIDS.len() as u8 - 1);
+    }
+
+    /// Part `i`, below [`PARTS`], of the captured screens as little-endian values.
+    pub fn part(&self, i: usize) -> [u8; PART] {
+        let values = &self.columns.as_flattened()[i * PART / 2..][..PART / 2];
+        let mut out = [0; PART];
+        for (bytes, value) in out.as_chunks_mut().0.iter_mut().zip(values) {
+            *bytes = value.to_le_bytes();
+        }
+        out
     }
 }
 

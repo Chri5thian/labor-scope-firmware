@@ -177,7 +177,7 @@ fn settings(name: &str) {
                         (n, _) => TimeBase::Preset(n as u8),
                     };
                     assert_eq!(scope.time, time, "{}", t.at());
-                    let numbers = [scope.width, scope.roll_from, scope.pretrigger];
+                    let numbers = [scope.width, scope.roll_from, scope.pretrigger as u16];
                     assert_eq!(numbers, [t.u16(), t.u16(), t.u16()], "{}", t.at());
                 }
                 _ => view.update(t.u32()),

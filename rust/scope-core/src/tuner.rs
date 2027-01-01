@@ -33,6 +33,10 @@ pub struct Tuner {
 }
 
 impl Tuner {
+    pub const fn new() -> Self {
+        Self { channels: [Channel::NEW; CHANNELS], now: 0 }
+    }
+
     pub fn push(&mut self, frame: Frame) {
         for (ch, v) in self.channels.iter_mut().zip(frame) {
             ch.push(v, self.now);
@@ -42,6 +46,9 @@ impl Tuner {
 }
 
 impl Channel {
+    const NEW: Self =
+        Self { frequency: 0.0, state: State::Idle, last: 0, crossed_at: 0, crossing: 0.0 };
+
     fn push(&mut self, v: i16, now: u32) {
         const LOW: i16 = LEVEL - HYSTERESIS;
         self.state = match self.state {

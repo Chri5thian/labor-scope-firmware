@@ -4,6 +4,7 @@
 //! Samples are signed millivolts at 48 kHz, for the two inputs and the audio output of the Labor.
 #![cfg_attr(target_os = "none", no_std)]
 
+pub mod app;
 pub mod assets;
 pub mod calibration_view;
 pub mod canvas;

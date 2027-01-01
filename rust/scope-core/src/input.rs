@@ -12,8 +12,7 @@ pub struct Calibration {
 
 impl Default for Calibration {
     fn default() -> Self {
-        let gain = -4.8828125;
-        Self { offset: 2048, gain_below: gain, gain_above: gain }
+        Self::new()
     }
 }
 
@@ -25,6 +24,12 @@ pub struct Point {
 }
 
 impl Calibration {
+    /// In use until a calibration is loaded.
+    pub const fn new() -> Self {
+        let gain = -4.8828125;
+        Self { offset: 2048, gain_below: gain, gain_above: gain }
+    }
+
     pub fn from_points(low: Point, mid: Point, high: Point) -> Self {
         let slope = |a: Point, b: Point| (b.mv as i32 - a.mv as i32) as f32 / (b.adc - a.adc);
         let gain_above = slope(low, mid);
@@ -78,11 +83,25 @@ pub struct Input {
 }
 
 impl Input {
+    pub const fn new() -> Self {
+        Self {
+            calibration: [Calibration::new(); CHANNELS],
+            ac: [false; CHANNELS],
+            coupling: [AcCoupling { last_in: 0, last_out: 0 }; CHANNELS],
+            inverted: false,
+        }
+    }
+
+    /// ADC values as if the input stage was not inverted.
+    pub fn upright(&self, raw: [u16; CHANNELS]) -> [u16; CHANNELS] {
+        if self.inverted { raw.map(|raw| 0xfff_u16.wrapping_sub(raw)) } else { raw }
+    }
+
     /// `allow_ac` is false in the voltmeter, which always shows the real DC level.
     pub fn frame(&mut self, raw: [u16; CHANNELS], allow_ac: bool) -> Frame {
+        let raw = self.upright(raw);
         core::array::from_fn(|i| {
-            let raw = if self.inverted { 0xfff_u16.wrapping_sub(raw[i]) } else { raw[i] };
-            let mv = self.calibration[i].apply(raw);
+            let mv = self.calibration[i].apply(raw[i]);
             if allow_ac && self.ac[i] { self.coupling[i].step(mv) } else { mv }
         })
     }
@@ -98,6 +117,10 @@ pub struct Averager {
 }
 
 impl Averager {
+    pub const fn new() -> Self {
+        Self { window: 0, count: 0, sum: [0; CHANNELS], mean: [0.0; CHANNELS] }
+    }
+
     pub fn push(&mut self, raw: [u16; CHANNELS]) {
         for (sum, raw) in self.sum.iter_mut().zip(raw) {
             *sum += raw as u32;

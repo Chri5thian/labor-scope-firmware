@@ -66,7 +66,8 @@ pub struct Overlay {
     message: Option<Message>,
     /// Time of the last event.
     active: u32,
-    brightness: u8,
+    /// What the display has, `None` until the first frame.
+    brightness: Option<u8>,
 }
 
 impl Overlay {
@@ -80,7 +81,7 @@ impl Overlay {
             question: None,
             message: None,
             active: 0,
-            brightness: 0,
+            brightness: None,
         }
     }
 
@@ -192,16 +193,15 @@ impl Overlay {
     pub fn rest(&mut self, settings: &Settings, time: u32) -> Option<u8> {
         let idle = time.wrapping_sub(self.active);
         let after = |limit: u32| limit != 0 && idle > limit;
-        let brightness = if after(settings.dim_after()) {
-            self.brightness.saturating_sub(1)
-        } else {
-            settings.brightness()
+        let brightness = match self.brightness {
+            Some(now) if after(settings.dim_after()) => now.saturating_sub(1),
+            _ => settings.brightness(),
         };
         if after(settings.screen_saver_after()) && self.current != Screen::ScreenSaver {
             self.push(Screen::ScreenSaver);
         }
-        let changed = brightness != self.brightness;
-        self.brightness = brightness;
+        let changed = brightness != self.brightness.unwrap_or(0);
+        self.brightness = Some(brightness);
         changed.then_some(brightness)
     }
 }

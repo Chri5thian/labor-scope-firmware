@@ -1,7 +1,7 @@
 //! The calibration wizard: measures 0 V, a negative and a positive voltage on one input.
 
 use crate::{
-    CHANNELS,
+    CHANNELS, SAMPLE_RATE,
     assets::{DIGITS, TITLE},
     canvas::{Align, Canvas, Rect},
     input::{Averager, Calibration, Point},
@@ -54,7 +54,7 @@ impl CalibrationView {
     /// When the screen opens. From now on `averager` takes half a second per reading.
     pub fn enter(&mut self, averager: &mut Averager) {
         self.step = Step::Channel;
-        averager.window = 24_000;
+        averager.window = SAMPLE_RATE as u16 / 2;
     }
 
     pub fn event(
