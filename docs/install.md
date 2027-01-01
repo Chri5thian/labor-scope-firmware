@@ -60,6 +60,7 @@ without more settings. The packages are signed, and your system refuses them if 
 Debian 12, Ubuntu 22.04 or newer, x64 or arm64, such as a Raspberry Pi with a 64-bit system:
 
 ```sh
+sudo apt-get update
 sudo apt-get install curl
 sudo curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.asc -o /etc/apt/keyrings/labor-scope.asc
 sudo curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.sources -o /etc/apt/sources.list.d/labor-scope.sources
@@ -98,7 +99,7 @@ sudo rm /etc/yum.repos.d/labor-scope.repo
 Do this once. The fourth line also updates your system, as Arch wants that before you install something:
 
 ```sh
-curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.asc | sudo pacman-key --add
+curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.asc | sudo pacman-key --add -
 sudo pacman-key --lsign-key "Labor Scope packages"
 curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.conf | sudo tee -a /etc/pacman.conf
 sudo pacman -Syu

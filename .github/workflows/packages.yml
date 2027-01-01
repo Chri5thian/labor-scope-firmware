@@ -1,6 +1,8 @@
 # When a release is published by hand, makes the folder from which apt, dnf and pacman install and update
 # labor-scope, and puts it on GitHub Pages: https://chri5thian.github.io/labor-scope-firmware/packages/
 # It signs with the key in the secret PACKAGES_KEY. Without that it stops, and what is online stays.
+# GitHub Pages has to allow it once: in the settings of the repository, Pages takes "GitHub Actions" as its source, and
+# the environment github-pages may be used by tags that start with v.
 #
 # Each time replaces all of GitHub Pages. A website for this project would go in the folder site too.
 name: packages

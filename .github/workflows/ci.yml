@@ -226,14 +226,15 @@ jobs:
                 code
                 /^```sh$/ { code = here }' docs/install.md |
                 sed 's|https://chri5thian.github.io/labor-scope-firmware|http://127.0.0.1:8000|'
-              echo 'if command -v labor-scope; then exit 1; fi'
+              # The shell remembers where it was.
+              echo 'hash -r; if command -v labor-scope; then exit 1; fi'
             } > commands.sh
             yes | docker run --rm -i --network host -e DEBIAN_FRONTEND=noninteractive \
               -v "$PWD/sudo:/usr/local/bin/sudo:ro" -v "$PWD/commands.sh:/commands.sh:ro" "$2" sh -eux /commands.sh
           }
           # The oldest that it works on, and the newest Fedora.
-          try 'Debian and Ubuntu' debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6 'apt-get update'
-          try 'Debian and Ubuntu' ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f 'apt-get update'
+          try 'Debian and Ubuntu' debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6 ''
+          try 'Debian and Ubuntu' ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f ''
           try Fedora fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c ''
           # Arch has one version, and its commands bring this image up to date. It is for x86_64 only.
           if [ "$(uname -m)" = x86_64 ]; then
