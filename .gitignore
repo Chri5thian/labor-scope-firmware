@@ -1,6 +1,10 @@
 # Build output
 target/
 
+# Of the tools on my computer
+/.claude/
+/.serena/
+
 # Copied or derived from Erica Synths' firmware: never commit these.
 /dump/
 /analysis/

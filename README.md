@@ -2,7 +2,10 @@
 
 A rewrite of the firmware (v1.0) of the Labor Scope, the oscilloscope add-on for the
 Erica Synths x Moritz Klein [EDU DIY Labor](https://www.ericasynths.lv/edu-diy-labor/), with programs for the
-computer. Unofficial and unfinished.
+computer. The first version is a beta.
+
+This is not made, checked or supported by Erica Synths or Moritz Klein. Their names belong to them. Use it at your
+own risk.
 
 ![A Labor Scope on the EDU DIY Labor, with a sine wave on its screen](labor-scope.jpg)
 
@@ -27,13 +30,13 @@ the original firmware, and without a Scope, with made-up signals.
 The first four are one program, `labor-scope`, for Windows, Linux and macOS. The Python library is a
 package of its own: [install it here](docs/install.md#python). So are the [Rust packages](docs/rust.md#install).
 
-Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md).
+Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md), also for
+[how to report it](docs/troubleshooting.md#report-a-problem).
 
 ## Quick start
 
 1. **Install the program.** [docs/install.md](docs/install.md) has the steps for Windows, macOS and Linux, with an
-   installer or with one command in a terminal. There is no published release yet, so for now you
-   [take the files from GitHub's build](docs/install.md#before-there-is-a-release).
+   installer or with one command in a terminal. For now there is [a beta](docs/install.md#the-beta).
 2. **Try it without a Scope.** On Windows open "Labor Scope (demo)" in the Start menu. Or open a new terminal and
    type this. It opens the window with made-up signals:
 
@@ -96,9 +99,11 @@ Scope Width x1: the volts and the frequency are the same as on the Scope. It rea
 second there. At Time 500 ms a recording of a 3.3 Hz sine was one unbroken wave for 40 seconds. The ranges
 from 5 V to 1 V, an offset, channel 2, Time 1 to 20 ms and Width x1 to x4 were also right.
 
-With version 2: the early one runs on a real Scope, with the settings of the scope screen in sync. The other
-screens have only been tested on the computer itself and in an emulator so far. The program has not
-run on a Mac with a Scope yet.
+With version 2, on the same Scope: all screens, the settings in both directions, loading a state, and
+recordings of every sample. The repairs of the calibration, the factory reset, the tuner below 1 Hz and the long averages,
+[see below](#known-differences-from-the-original), have only been tested on the computer itself so far.
+
+All of this was on Windows 11. On macOS and Linux the programs have only run with made-up signals yet.
 
 ### Downloads
 
@@ -107,8 +112,7 @@ run on a Mac with a Scope yet.
 - GitHub builds the programs with every push. Open the newest green run under
   [Actions](https://github.com/Chri5thian/labor-scope-firmware/actions), and take the file for your system under
   Artifacts (this needs a GitHub account).
-- A version with a tag is also under [Releases](https://github.com/Chri5thian/labor-scope-firmware/releases), once it
-  is published there.
+- A version with a tag is under [Releases](https://github.com/Chri5thian/labor-scope-firmware/releases).
 - The programs are not signed. Windows warns that it does not know them, and macOS refuses them the first time:
   see [Windows](docs/install.md#windows) and [macOS](docs/install.md#macos).
 
@@ -147,12 +151,15 @@ The firmware is not a download, as it holds fonts and pictures of Erica Synths. 
 - `scope-meters`: what the Lissajous, Spectrum, Voltmeter and Tuner screens calculate, for the Scope and the
   computer.
 - `scope-firmware`: the drivers for the chip. It builds in two variants, see below.
-- `littlefs-rust-core`: the file system, with four faults of the published version repaired.
+- `littlefs-rust-core`: the file system, with five faults of the published version repaired.
 - `scope-protocol`: the messages between the Scope and the computer.
 - `labor-scope`: the program for the computer.
 - `labor-scope-python`: the same for Python.
 
 ## On the Scope
+
+This needs [Rust](https://rustup.rs) with `rustup target add thumbv8m.main-none-eabihf`, Python, and the
+[files from your own Scope](#files-that-are-not-in-this-repository).
 
     cd rust/scope-firmware
     cargo ram                       # two programs that run from RAM only
@@ -169,7 +176,9 @@ Scope is switched off and on. Nothing is saved then.
 
 `cargo build --release` makes the variant for the flash. **It replaces the original firmware, and it
 erases all files, with the calibration from the factory, if it cannot read them.** Make a backup of
-the 2 MB first.
+the 2 MB first. There are no steps for that here yet. So only do this if you know how to save the flash of an RP2350
+and how to put it back, for example with [picotool](https://github.com/raspberrypi/picotool). That calibration
+is different for every Scope, and nobody else has yours.
 
 ## Files that are not in this repository
 
@@ -180,7 +189,7 @@ of a Scope with firmware v1.0:
     python -I rust/extract_assets.py dump/labor_scope_backup.bin rust/scope-core/assets
 
 The recordings in `rust/scope-core/tests/vectors` were made by running the original firmware in an emulator: single
-functions, and the whole program from power-on. The scripts for that are not included either.
+functions, and the whole program from power-on. The scripts for that are no longer included.
 
 ## Test
 
@@ -210,6 +219,17 @@ New in version 2:
   the Scope screen also no longer jumps after the voltmeter.
 - Lissajous, while it runs: only the newest points. The original also draws 8 places of its memory that can have
   points of 250 ms ago, which shows as a second spot or a stray line with a slow signal.
+- Voltages that are left at 0 in the calibration are not accepted. The original saves them, and that input then
+  reads 0 V on every screen.
+- A factory reset leaves the factory's calibration where it is. The original erases it and writes it again, so
+  it is lost if the power goes off in between.
+- A smaller Scope Width, or a state that was saved with a larger one, always shows the signal. In the original the
+  picture can stand still.
+- Spectrum, stopped: another Block waits until it runs again. The original then shows wrong frequencies.
+- Tuner: right below 1 Hz too. The original misses whole seconds, and can stop working on a channel
+  after a wave of exactly one second.
+- Vavg and Vrms are also right over more than a few seconds. The original adds them up with too few digits:
+  5.00 V becomes 5.07 V, or 4.33 V after 5 minutes without a trigger.
 - It finds a request behind stray bytes of another program. The original then ignores every request until
   the cable is plugged in again.
 

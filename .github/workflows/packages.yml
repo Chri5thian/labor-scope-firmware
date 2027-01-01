@@ -19,6 +19,8 @@ concurrency:
 
 jobs:
   store:
+    # Also not when somebody makes a beta a normal release by mistake.
+    if: ${{ !contains(github.event.release.tag_name, '-') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

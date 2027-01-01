@@ -119,3 +119,14 @@ calls itself v5.0." It is the same line as version 2, but older. With it:
 | recording every sample | the settings of the other screens |
 
 For the rest you need the [newest version 2](../README.md#on-the-scope) on the Scope.
+
+## Report a problem
+
+Open [an issue](https://github.com/Chri5thian/labor-scope-firmware/issues/new) (this needs a GitHub account) and write:
+
+- what you did, what you expected, and what happened instead;
+- your system, such as Windows 11;
+- what `labor-scope --version` says;
+- the version that the Scope shows under Settings, or that it also happens with `--demo`.
+
+Everybody can read it, so leave out what is private.

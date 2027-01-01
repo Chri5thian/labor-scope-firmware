@@ -54,7 +54,7 @@ own program:
 cargo add labor-scope --no-default-features
 ```
 
-This works from the first release on. Before that, take it from GitHub:
+This works from the final 2.0 on. Before that, take it from GitHub:
 
 ```sh
 cargo add labor-scope --no-default-features --git https://github.com/Chri5thian/labor-scope-firmware
@@ -188,7 +188,7 @@ They are in [examples](../rust/labor-scope/examples):
 From the folder `rust/labor-scope` of the source: `cargo run --no-default-features --example tuner -- --demo`. Leave out
 `--demo` to use your Scope.
 
-All functions are explained on [docs.rs](https://docs.rs/labor-scope) from the first release on. Before that,
+All functions are explained on [docs.rs](https://docs.rs/labor-scope) from the final 2.0 on. Before that,
 `cargo doc --open` shows the same pages on your own computer.
 
 ## Good to know

@@ -4,12 +4,15 @@ name: pypi
 
 on:
   release:
-    types: [published]
+    # Not for a version that is only to try out.
+    types: [released]
 
 permissions: {}
 
 jobs:
   pypi:
+    # Also not when somebody makes a beta a normal release by mistake.
+    if: ${{ !contains(github.event.release.tag_name, '-') }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

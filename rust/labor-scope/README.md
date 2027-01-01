@@ -16,6 +16,8 @@ without a Scope, with made-up signals.
     labor-scope watch --demo    # the live view in the terminal
     labor-scope --help
 
+Before the final 2.0 it is not on crates.io: then add `--git https://github.com/Chri5thian/labor-scope-firmware`, also below.
+
 This builds the program on your own computer, which takes some minutes. On Linux and macOS the window
 needs [a few things](https://github.com/Chri5thian/labor-scope-firmware/blob/main/docs/install.md#build-it-yourself) for that. Without the window it does not:
 

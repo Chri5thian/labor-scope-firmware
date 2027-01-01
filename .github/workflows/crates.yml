@@ -19,6 +19,8 @@ concurrency: crates
 jobs:
   # This runs code of other packages, so it has no key and cannot ask for one.
   build:
+    # Also not when somebody makes a beta a normal release by mistake.
+    if: ${{ !contains(github.event.release.tag_name, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

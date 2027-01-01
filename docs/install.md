@@ -4,9 +4,8 @@ This installs the computer program: the window, the terminal view, the command l
 changes nothing on the Scope. The Python library is not in it: see [Python](#python). For
 your own program in Rust, see [the Rust packages](rust.md#install).
 
-**There is no published release yet.** Until there is one, the links and the one-line commands below do not
-work: take the same files from the [pipeline](#before-there-is-a-release), or
-[build it yourself](#build-it-yourself).
+**The first version is a beta: see [the beta](#the-beta).** What this page says about the newest release, and about the
+packages for `apt-get`, `dnf`, `pacman`, Python and Rust, works from the final 2.0 on.
 
 | System | With a file | In a terminal |
 |---|---|---|
@@ -17,14 +16,38 @@ work: take the same files from the [pipeline](#before-there-is-a-release), or
 | Arch Linux, x64 | | `pacman` or `install.sh` |
 | Another Linux | | `install.sh` |
 
-The files are on the [releases](https://github.com/Chri5thian/labor-scope-firmware/releases/latest) page. The
+The files are on the [releases](https://github.com/Chri5thian/labor-scope-firmware/releases) page. The
 programs are not signed, as that costs money every year. So Windows and macOS warn you the first time.
 `SHA256SUMS` has the checksums, to see that a file came in whole.
+
+## The beta
+
+`v2.0.0-beta.1` is complete, but few people have used it yet. Take a file for your system from
+[its page](https://github.com/Chri5thian/labor-scope-firmware/releases/tag/v2.0.0-beta.1) and follow the steps for your system below. Or use one
+command in a terminal. On Windows, in PowerShell:
+
+```powershell
+$env:LABOR_SCOPE_VERSION = 'v2.0.0-beta.1'; irm https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.ps1 | iex
+```
+
+On macOS and every Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.sh | LABOR_SCOPE_VERSION=v2.0.0-beta.1 sh
+```
+
+On Debian and Ubuntu the `.deb` is better: that also puts it in the menu, and lets you open the port of the Scope.
+
+- It does not update by itself. Install the next version over it.
+- Your own files stay when you install another version or remove it. Recordings and pictures are in the folder `Labor Scope`
+  in your Documents.
+- [Tell it](troubleshooting.md#report-a-problem) when something is wrong. That is what a beta is for.
 
 ## Windows
 
 1. Download `labor-scope-setup.exe` and open it. If Windows says that it protected your PC, it does not know
-   this program: choose "More info" and "Run anyway" only if you got the file from the page above.
+   this program: choose "More info" and "Run anyway" only if you got the file from the page above. If there is no such choice,
+   Smart App Control is on: that refuses every program that is not signed.
 2. Follow the steps. It installs for you only and asks for no administrator.
 3. Open "Labor Scope" in the Start menu. "Labor Scope (demo)" shows made-up signals, without a Scope.
 
@@ -37,6 +60,8 @@ irm https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/insta
 Either way, `labor-scope` works in a new terminal. To remove it: Settings, Apps, Labor Scope.
 
 ## macOS
+
+This needs macOS 12 or newer.
 
 1. Download `labor-scope-macos.dmg`, open it, and drag Labor Scope to Applications.
 2. Open it. macOS refuses that the first time. Go to System Settings, Privacy & Security, and choose "Open
@@ -53,7 +78,7 @@ To remove it: move the app to the Trash, or `rm ~/.local/bin/labor-scope`.
 ## Linux
 
 Add the packages of this project once, and your system installs Labor Scope and updates it together with everything
-else. This works from the first release on. It puts Labor Scope in the menu, and lets you open the port of the Scope
+else. This works from the final 2.0 on. It puts Labor Scope in the menu, and lets you open the port of the Scope
 without more settings. The packages are signed, and your system refuses them if the signature is wrong.
 
 ### Debian and Ubuntu
@@ -143,7 +168,7 @@ The library `labor_scope` is a package of its own. It does not need the program,
 
    **From here on, where it just says `python`, type `.venv\Scripts\python` on Windows and `.venv/bin/python` on macOS
    and Linux.**
-3. **Install the library:** `python -m pip install labor-scope`. This works from the first release on. Before that, and on
+3. **Install the library:** `python -m pip install labor-scope`. This works from the final 2.0 on. Before that, and on
    a Mac with Intel, take one of the two ways below. All of them also install numpy, which it needs.
    With [uv](https://docs.astral.sh/uv/) you do not need step 2: `uv add labor-scope` in your project.
 4. **See whether it works**, without a Scope:
@@ -160,19 +185,19 @@ The library `labor_scope` is a package of its own. It does not need the program,
 
 Then go on with [the Python library](python.md).
 
-**A ready package.** Take the `.whl` file for your system from the release, or as [below](#before-there-is-a-release)
+**A ready package.** Take the `.whl` file for your system from the release, or as [below](#the-newest-build)
 from the artifacts that start with `python-`, and install it with its whole name, and its folder in front if it is in
 another one:
 
 | System | File |
 |---|---|
-| Windows | `labor_scope-2.0.0-cp310-abi3-win_amd64.whl` |
-| macOS with Apple silicon | `labor_scope-2.0.0-cp310-abi3-macosx_11_0_arm64.whl` |
-| Linux x64 | `labor_scope-2.0.0-cp310-abi3-manylinux_2_34_x86_64.whl` |
-| Linux arm64 | `labor_scope-2.0.0-cp310-abi3-manylinux_2_34_aarch64.whl` |
+| Windows | `labor_scope-2.0.0b1-cp310-abi3-win_amd64.whl` |
+| macOS with Apple silicon | `labor_scope-2.0.0b1-cp310-abi3-macosx_11_0_arm64.whl` |
+| Linux x64 | `labor_scope-2.0.0b1-cp310-abi3-manylinux_2_34_x86_64.whl` |
+| Linux arm64 | `labor_scope-2.0.0b1-cp310-abi3-manylinux_2_34_aarch64.whl` |
 
 ```sh
-python -m pip install labor_scope-2.0.0-cp310-abi3-win_amd64.whl
+python -m pip install labor_scope-2.0.0b1-cp310-abi3-win_amd64.whl
 ```
 
 `cp310-abi3` means that it works with Python 3.10 and everything after it. Those for Linux need glibc 2.34,
@@ -207,10 +232,10 @@ it. You can read them first:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.sh \
-    | LABOR_SCOPE_VERSION=v2.0 LABOR_SCOPE_DIR=~/bin sh
+    | LABOR_SCOPE_VERSION=v2.0.0-beta.1 LABOR_SCOPE_DIR=~/bin sh
 ```
 
-On Windows you can only choose the version: type `$env:LABOR_SCOPE_VERSION = 'v2.0'` first.
+On Windows you can only choose the version: type `$env:LABOR_SCOPE_VERSION = 'v2.0.0-beta.1'` first.
 
 ## Is it working?
 
@@ -225,9 +250,9 @@ If the terminal does not know `labor-scope`, or the Scope is not found, see
 [When something does not work](troubleshooting.md). Otherwise go on with [the window](window.md),
 [the terminal view](terminal.md), [the command line](command-line.md) or [an AI assistant](assistants.md).
 
-## Before there is a release
+## The newest build
 
-GitHub builds all these files with every change. This needs a GitHub account:
+GitHub builds all these files with every change, also between two releases. This needs a GitHub account:
 
 1. Open [Actions](https://github.com/Chri5thian/labor-scope-firmware/actions) and the newest run with a green
    mark.
