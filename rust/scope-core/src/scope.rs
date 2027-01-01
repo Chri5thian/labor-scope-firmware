@@ -214,12 +214,17 @@ impl Scope {
 
     /// Call once at power-on, after the saved settings are applied. As in the original, a wider
     /// screen that is chosen later does not keep more old columns: its left part then shows newer
-    /// columns, until the next power-on.
+    /// columns, until the next power-on. [`Self::keep_all`] repairs that.
     pub fn start(&mut self) {
         self.running = true;
         self.kept = 2 * self.width as u32;
         self.pretrigger = (self.width / 2) as i16;
         self.captured_pretrigger = self.pretrigger;
+    }
+
+    /// New: keeps enough old columns for every width.
+    pub fn keep_all(&mut self) {
+        self.kept = RING as u32;
     }
 
     pub fn run(&mut self) {

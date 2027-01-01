@@ -231,6 +231,8 @@ fn replay(name: &str) {
         let mut app = Box::new(App::new());
         app.settings_view.version = "v1.0";
         app.start(&mut disk, board.max(0) as u8, start);
+        // Fixed: the original keeps too few old columns when Scope Width grows after the start.
+        app.scope.start();
         assert_eq!(log.take(), t.outs(), "{}", t.at());
         assert_eq!((app.overlay.current() as u8, t.u8()), (1, 1));
         t.u8();

@@ -123,7 +123,7 @@ pub struct App {
     calibration_view: CalibrationView,
     calibration_files: [CalibrationFile; CHANNELS],
 
-    scope: Scope,
+    pub scope: Scope,
     scope_view: ScopeView,
     lissajous: Lissajous,
     lissajous_view: LissajousView,
@@ -195,6 +195,7 @@ impl App {
             self.settings.apply(&mut self.scope);
         }
         self.scope.start();
+        self.scope.keep_all();
 
         for ch in 0..CHANNELS {
             let file = &mut self.calibration_files[ch];

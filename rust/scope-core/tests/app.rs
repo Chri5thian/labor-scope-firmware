@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use scope_core::scope::Mode;
 use scope_core::{
     app::{App, Files, Outputs},
     canvas::Canvas,
@@ -391,4 +392,27 @@ fn inverted_board() {
         app.serial(byte, &mut disk, |out| reply.extend(out));
     }
     assert_eq!(reply[2..], [4095_u16, 4000, 0].map(u16::to_le_bytes).concat());
+}
+
+/// The original needs a restart after this, and shows later samples at the left until then.
+#[test]
+fn a_wider_screen_is_right_at_once() {
+    let mut d = Device::new(disk([("settings", START.into())]));
+    d.open(Screen::Scope);
+    // As the Settings screen does.
+    d.app.scope.width = 512;
+    d.app.scope.pretrigger = 256;
+    d.app.scope.mode = Mode::Normal;
+    d.app.scope.level_mv = -3000;
+    // Goes down 1499 steps and jumps back up, which is the trigger.
+    for i in 0..20_000 {
+        d.samples(1, [2048 + i % 1500; 3]);
+    }
+    let values = d.captured();
+    for (i, pair) in values[..512].windows(2).enumerate() {
+        let down = pair[0] - pair[1];
+        // The Scope puts the trigger between two columns, so the jump is in more than one.
+        let jump = (252..=256).contains(&i);
+        assert!((4..=5).contains(&down) || jump && down < 0, "column {i}: {pair:?}");
+    }
 }

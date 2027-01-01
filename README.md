@@ -10,7 +10,7 @@ This firmware on a [Labor Scope](https://www.ericasynths.lv/edu-diy-labor-scope-
 **This unofficial version is developed and tested on hardware version 4 (board v4.0, EDUSCP4).** It works
 there from RAM and from the flash. It has not been tried on older boards.
 
-The firmware version is now 1.01, and the Scope shows that under Settings. The original is 1.0. The tag
+The firmware version is now 1.02, and the Scope shows that under Settings. The original is 1.0. The tag
 `exact-copy` does the same as the original, bugs included, but for the differences listed below.
 
 - `rust/scope-core`: all behaviour, without hardware. Every screen and menu, the measurements, the
@@ -103,6 +103,8 @@ every byte that it writes to the flash.
 
 - Brightness 0 also works after a restart. The original saves it, but leaves the display bright until
   the setting changes. Fixed after the tag `exact-copy`.
+- A wider Scope Width is right at once. The original shows later samples at the left of the screen
+  until the next start. Fixed in 1.02.
 - Scope screen, zoomed out or scrolled as far as possible: the original can read past its
   measurements and then draws random spikes from other variables. This version does not.
 - Scope screen, stopped at a fine Time setting above 10 and then set to a preset: the original reads

@@ -153,7 +153,7 @@ pub struct SettingsView {
 impl SettingsView {
     pub const fn new() -> Self {
         let list = List { selected: 0, first: 0, place: Glide::new() };
-        Self { list, editing: false, version: "v1.01" }
+        Self { list, editing: false, version: "v1.02" }
     }
 
     pub fn event(
