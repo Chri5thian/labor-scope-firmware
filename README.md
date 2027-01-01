@@ -3,7 +3,8 @@
 A rewrite of the firmware (v1.0) of the Labor Scope, the oscilloscope add-on for the
 Erica Synths x Moritz Klein EDU DIY Labor. Unofficial and unfinished.
 
-**This has never run on a real Scope, only in an emulator.**
+**The variant that runs from RAM works on a real Scope. The variant for the flash has only run in an
+emulator.**
 
 - `rust/scope-core`: all behaviour, without hardware. Every screen and menu, the measurements, the
   settings, the files, and the program around them.
@@ -67,7 +68,7 @@ Scope is switched off and on. Nothing is saved then.
 
 `cargo build --release` makes the variant for the flash. **It replaces the original firmware, and it
 erases all files, with the calibration from the factory, if it cannot read them.** Make a backup of
-all 4 MB first.
+the 2 MB first.
 
 ## Files that are not in this repository
 

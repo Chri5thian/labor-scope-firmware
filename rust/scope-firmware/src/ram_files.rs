@@ -11,7 +11,7 @@ use scope_core::{
 
 use crate::adc::Adc;
 
-/// The place of the files, without the flash's cache.
+/// The place of the files, without the flash's cache. As in `files.rs`.
 const FILES: usize = 0x1400_0000 + 0x3c_0000;
 
 pub struct Flash {

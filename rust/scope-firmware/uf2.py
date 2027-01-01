@@ -10,8 +10,8 @@ import struct
 import sys
 
 RAM = range(0x2000_0000, 0x2008_2000)
-# The end of the flash holds the files of the Scope.
-FLASH = range(0x1000_0000, 0x103C_0000)
+# The end of the 2 MB holds the files of the Scope.
+FLASH = range(0x1000_0000, 0x101C_0000)
 ARM_PROGRAM = 0xE48B_FF59
 
 

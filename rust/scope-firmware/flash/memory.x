@@ -1,6 +1,6 @@
 MEMORY {
-    /* The last 256 KB of the 4 MB hold the files. */
-    FLASH : ORIGIN = 0x10000000, LENGTH = 4096K - 256K
+    /* The chip has 2 MB. The last 256 KB hold the files. */
+    FLASH : ORIGIN = 0x10000000, LENGTH = 2048K - 256K
     RAM : ORIGIN = 0x20000000, LENGTH = 520K
 }
 

@@ -11,7 +11,8 @@ use scope_core::{
 
 use crate::adc::Adc;
 
-/// From the start of the flash.
+/// From the start of the flash. The original is made for 4 MB, but the chip has 2 MB and shows them
+/// twice, so the files really are at 0x1c0000.
 const FILES: usize = 0x3c_0000;
 /// The flash without its cache.
 const FLASH: usize = 0x1400_0000;
