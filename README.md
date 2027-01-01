@@ -3,10 +3,9 @@
 A rewrite of the firmware (v1.0) of the Labor Scope, the oscilloscope add-on for the
 Erica Synths x Moritz Klein EDU DIY Labor. Unofficial and unfinished.
 
-<a href="https://www.ericasynths.lv/edu-diy-labor-scope-3236/"><img width="480" alt="The Labor Scope on the EDU DIY Labor, with a wave on its screen" src="https://www.ericasynths.lv/media/catalog/product/cache/91ba170ba44d2d19cc001c5ed5da8bb2/S/c/Scope_on_Labor_2.jpg"></a>
+![A Labor Scope on the EDU DIY Labor, with a sine wave on its screen](labor-scope.jpg)
 
-Photo: Erica Synths, from the [product page](https://www.ericasynths.lv/edu-diy-labor-scope-3236/). It
-shows board v2.0, this project was tested on v4.0.
+This firmware on a [Labor Scope](https://www.ericasynths.lv/edu-diy-labor-scope-3236/), board v4.0.
 
 **The variant that runs from RAM works on a real Scope. The variant for the flash has only run in an
 emulator.**
