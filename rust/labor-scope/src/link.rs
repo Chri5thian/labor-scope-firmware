@@ -1,15 +1,20 @@
-//! The connection. The firmware's own USB serial port answers an 8 byte request with one of
-//! the eight parts of the picture.
+//! The connection. The Scope's USB serial port answers a request of 8 bytes with one part of 768
+//! bytes. The original firmware only sends its picture. Version 5 also sends and changes its
+//! settings, and records.
 
 use std::{
-    f32::consts::TAU,
+    f64::consts::TAU,
     io::{self, Read, Write},
     time::{Duration, Instant},
 };
 
+use scope_protocol::{Frame, PART, Picture, Request, Samples, Setting, Settings};
 use serialport::{SerialPort, SerialPortType};
 
-use crate::trace::{BYTES, CHANNELS, COLUMNS, SAMPLE_RATE, Trace};
+use crate::{
+    settings::sorted,
+    trace::{BYTES, CHANNELS, COLUMNS, RANGES, SAMPLE_RATE, Setup, Trace},
+};
 
 const VENDOR: u16 = 0x381A;
 const PRODUCT: u16 = 0x1002;
@@ -17,18 +22,15 @@ const PRODUCT: u16 = 0x1002;
 const BAUD: u32 = 115_200;
 const _: () = assert!(BAUD != 1200);
 const TIMEOUT: Duration = Duration::from_millis(500);
-const PART: usize = 768;
-
-#[derive(Clone, Copy)]
-enum Command {
-    First = 1,
-    Next = 2,
-}
+/// How long to wait when the Scope has nothing new.
+const PAUSE: Duration = Duration::from_millis(4);
 
 /// Names of the serial ports of all connected Scopes.
 pub fn find() -> io::Result<Vec<String>> {
     let ports = serialport::available_ports()?;
-    Ok(ports.into_iter().filter(|p| is_scope(&p.port_type)).map(|p| p.port_name).collect())
+    let names = ports.into_iter().filter(|p| is_scope(&p.port_type)).map(|p| p.port_name);
+    // A Mac has each port twice, and only the other one, /dev/cu.*, is for programs like this.
+    Ok(names.filter(|name| !name.starts_with("/dev/tty.")).collect())
 }
 
 fn is_scope(kind: &SerialPortType) -> bool {
@@ -66,15 +68,21 @@ impl Source {
             }
         };
         let port = serialport::new(&name, BAUD).timeout(TIMEOUT).open().map_err(|e| {
-            io::Error::other(format!(
-                "Cannot open {name}. Is another program using the Scope? ({e})"
-            ))
+            let denied =
+                matches!(e.kind, serialport::ErrorKind::Io(io::ErrorKind::PermissionDenied));
+            let why = if denied && cfg!(target_os = "linux") {
+                "Your user may not use serial ports. Add it to the group that owns this port, \
+                 often dialout or uucp, and log in again."
+            } else {
+                "Is another program using the Scope?"
+            };
+            io::Error::other(format!("Cannot open {name}. {why} ({e})"))
         })?;
         Ok(Self::Usb(Link::new(port)))
     }
 
     pub fn demo() -> Self {
-        Self::Demo(Demo(Instant::now()))
+        Self::Demo(Demo::new())
     }
 
     pub fn read(&mut self) -> io::Result<Trace> {
@@ -83,54 +91,234 @@ impl Source {
             Self::Demo(demo) => Ok(demo.read()),
         }
     }
+
+    /// The settings of the Scope. None with the original firmware, which does not send them.
+    pub fn settings(&mut self) -> io::Result<Option<Settings>> {
+        match self {
+            Self::Usb(link) => link.settings(),
+            Self::Demo(demo) => Ok(Some(demo.settings)),
+        }
+    }
+
+    /// Changes settings, and gives all as they are then.
+    pub fn change(&mut self, changes: &[(Setting, i16)]) -> io::Result<Settings> {
+        match self {
+            Self::Usb(link) => link.change(changes),
+            Self::Demo(demo) => Ok(demo.change(changes)),
+        }
+    }
+
+    /// Whether the Scope can record without gaps. Only the original firmware cannot.
+    pub fn records(&mut self) -> io::Result<bool> {
+        Ok(self.settings()?.is_some())
+    }
+
+    /// Lets the Scope keep all samples from now on, for [`Self::samples`].
+    pub fn start_recording(&mut self) -> io::Result<()> {
+        match self {
+            Self::Usb(link) => link.start_recording(),
+            Self::Demo(demo) => {
+                demo.recording = Some((Instant::now(), 0));
+                Ok(())
+            }
+        }
+    }
+
+    /// The samples since the last call. Waits a moment if there are none. Call it at least twice a
+    /// second, as the Scope cannot keep more.
+    pub fn samples(&mut self) -> io::Result<Batch> {
+        match self {
+            Self::Usb(link) => link.samples(),
+            Self::Demo(demo) => Ok(demo.samples()),
+        }
+    }
+
+    pub fn stop_recording(&mut self) -> io::Result<()> {
+        match self {
+            Self::Usb(link) => link.stop_recording(),
+            Self::Demo(demo) => {
+                demo.recording = None;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Samples of a recording, in millivolts at the inputs, [`SAMPLE_RATE`] a second.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Batch {
+    pub frames: Vec<Frame>,
+    /// Samples missing before these, as the computer was too slow.
+    pub lost: u64,
+    /// The Scope missed some before these, as it does when it saves a file. It does not know how
+    /// many.
+    pub gap: bool,
 }
 
 pub struct Link<P> {
     port: P,
     /// Bytes of an earlier, broken off transfer may still come in.
     dirty: bool,
+    /// Whether the Scope sends its settings, once that is known.
+    synced: Option<bool>,
+    last: Option<(Picture, Trace)>,
+    /// The next sample of the recording, and the gaps so far.
+    next: u32,
+    gaps: u16,
 }
 
 impl<P: Read + Write> Link<P> {
     pub fn new(port: P) -> Self {
-        Self { port, dirty: true }
+        Self { port, dirty: true, synced: None, last: None, next: 0, gaps: 0 }
     }
 
-    pub fn read(&mut self) -> io::Result<Trace> {
+    /// Does `work` with a Scope that sends its settings, or `other` with the original firmware.
+    fn with<T>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> io::Result<T>,
+        other: impl FnOnce(&mut Self) -> io::Result<T>,
+    ) -> io::Result<T> {
         if self.dirty {
             self.drain()?;
         }
         self.dirty = true;
-        let mut bytes = [0; BYTES];
-        let mut command = Command::First;
-        for part in bytes.as_chunks_mut::<PART>().0 {
-            self.request(command, part)?;
-            command = Command::Next;
+        let synced = match self.synced {
+            Some(known) => known,
+            None => {
+                // The original only answers the second one, so this never waits in vain.
+                self.send(Request::Settings)?;
+                let synced = Settings::from_bytes(&self.ask(Request::FirstPart)?).is_some();
+                if synced {
+                    self.receive()?;
+                }
+                *self.synced.insert(synced)
+            }
+        };
+        let done = if synced { work(self) } else { other(self) };
+        // Without an answer to wait for, nothing can still come in.
+        self.dirty = done.as_ref().is_err_and(|e| e.kind() != io::ErrorKind::Unsupported);
+        done
+    }
+
+    pub fn read(&mut self) -> io::Result<Trace> {
+        self.with(Self::read_held, Self::read_twice)
+    }
+
+    /// The Scope holds its picture, and says how it was made.
+    fn read_held(&mut self) -> io::Result<Trace> {
+        let picture = self.ask_settings(Request::Hold)?.picture;
+        if let Some((_, trace)) = self.last.as_ref().filter(|(last, _)| *last == picture) {
+            std::thread::sleep(PAUSE);
+            return Ok(trace.clone());
         }
-        // The Scope does not hold its picture during the transfer. If a part has changed by now, a
-        // new one came in between.
+        let mut bytes = [0; BYTES];
+        for part in bytes.as_chunks_mut().0 {
+            *part = self.ask(Request::NextPart)?;
+        }
+        let mut trace = Trace::from_bytes(&bytes);
+        trace.setup = Some(Setup::from(&picture));
+        self.last = Some((picture, trace.clone()));
+        Ok(trace)
+    }
+
+    /// The original does not hold its picture during the transfer. If a part has changed by now, a
+    /// new one came in between.
+    fn read_twice(&mut self) -> io::Result<Trace> {
+        let mut bytes = [0; BYTES];
+        let requests =
+            std::iter::once(Request::FirstPart).chain(std::iter::repeat(Request::NextPart));
+        for (part, request) in bytes.as_chunks_mut().0.iter_mut().zip(requests.clone()) {
+            *part = self.ask(request)?;
+        }
         let mut torn = false;
-        for (i, part) in bytes.as_chunks::<PART>().0.iter().enumerate() {
-            let mut again = [0; PART];
-            self.request(if i == 0 { Command::First } else { Command::Next }, &mut again)?;
-            if again != *part {
+        for (part, request) in bytes.as_chunks().0.iter().zip(requests) {
+            if self.ask(request)? != *part {
                 torn = true;
                 break;
             }
         }
-        self.dirty = false;
         let mut trace = Trace::from_bytes(&bytes);
         trace.torn = torn;
         Ok(trace)
     }
 
-    fn request(&mut self, command: Command, part: &mut [u8]) -> io::Result<()> {
-        self.port.write_all(&[0xEE, 0xFF, 0xC0, 0xA5, 0, 0, command as u8, 0])?;
-        self.port.flush()?;
-        self.port.read_exact(part).map_err(|e| match e.kind() {
+    pub fn settings(&mut self) -> io::Result<Option<Settings>> {
+        self.with(|link| link.ask_settings(Request::Settings).map(Some), |_| Ok(None))
+    }
+
+    pub fn change(&mut self, changes: &[(Setting, i16)]) -> io::Result<Settings> {
+        let work = |link: &mut Self| {
+            for (setting, value) in sorted(changes) {
+                link.ask_settings(Request::Change(setting, value))?;
+            }
+            link.ask_settings(Request::Settings)
+        };
+        self.with(work, |_| Err(original("change its settings from the computer")))
+    }
+
+    pub fn start_recording(&mut self) -> io::Result<()> {
+        let work = |link: &mut Self| {
+            let start = link.ask_samples(Request::Record)?;
+            (link.next, link.gaps) = (start.first, start.gaps);
+            Ok(())
+        };
+        self.with(work, |_| Err(original("record without gaps")))
+    }
+
+    pub fn samples(&mut self) -> io::Result<Batch> {
+        self.with(Self::read_samples, |_| Err(original("record without gaps")))
+    }
+
+    /// Up to the first place where some are missing, if there is one.
+    fn read_samples(&mut self) -> io::Result<Batch> {
+        let mut batch = Batch::default();
+        // As many as the Scope can hold, so that this always ends.
+        for _ in 0..300 {
+            let part = self.ask_samples(Request::Samples)?;
+            batch.lost = part.first.wrapping_sub(self.next).into();
+            batch.gap = part.gaps != self.gaps;
+            batch.frames.extend(part.frames());
+            (self.next, self.gaps) =
+                (part.first.wrapping_add(part.frames().len() as u32), part.gaps);
+            if part.waiting == 0 || batch.lost > 0 || batch.gap {
+                break;
+            }
+        }
+        if batch.frames.is_empty() {
+            std::thread::sleep(PAUSE);
+        }
+        Ok(batch)
+    }
+
+    pub fn stop_recording(&mut self) -> io::Result<()> {
+        self.with(|link| link.send(Request::StopRecording), |_| Ok(()))
+    }
+
+    fn ask_settings(&mut self, request: Request) -> io::Result<Settings> {
+        Settings::from_bytes(&self.ask(request)?).ok_or_else(strange)
+    }
+
+    fn ask_samples(&mut self, request: Request) -> io::Result<Samples> {
+        Samples::from_bytes(&self.ask(request)?).ok_or_else(strange)
+    }
+
+    fn ask(&mut self, request: Request) -> io::Result<[u8; PART]> {
+        self.send(request)?;
+        self.receive()
+    }
+
+    fn send(&mut self, request: Request) -> io::Result<()> {
+        self.port.write_all(&request.to_bytes())?;
+        self.port.flush()
+    }
+
+    fn receive(&mut self) -> io::Result<[u8; PART]> {
+        let mut part = [0; PART];
+        self.port.read_exact(&mut part).map_err(|e| match e.kind() {
             io::ErrorKind::TimedOut => io::Error::new(e.kind(), "The Scope does not answer."),
             _ => e,
-        })
+        })?;
+        Ok(part)
     }
 
     fn drain(&mut self) -> io::Result<()> {
@@ -148,32 +336,124 @@ impl<P: Read + Write> Link<P> {
     }
 }
 
-/// Made-up signals, to try the program without a Scope: a sine, a sawtooth and slow noise-free
-/// steps, as the Scope would send them with its start settings.
-pub struct Demo(Instant);
+fn strange() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "The Scope gave an answer that this version does not know. Is there a newer version?",
+    )
+}
+
+fn original(what: &str) -> io::Error {
+    let why = format!("This Scope has its original firmware, which cannot {what}. Version 5 can.");
+    io::Error::new(io::ErrorKind::Unsupported, why)
+}
+
+/// Made-up signals, to try the program without a Scope: a sine, a sawtooth and slow steps.
+pub struct Demo {
+    start: Instant,
+    settings: Settings,
+    /// The last picture, which stays when it is stopped.
+    last: Option<Trace>,
+    /// When the recording started, and how many samples were given.
+    recording: Option<(Instant, u64)>,
+}
 
 impl Demo {
-    fn read(&mut self) -> Trace {
-        let now = self.0.elapsed().as_secs_f32();
-        let mut values = Vec::with_capacity(BYTES / 2);
-        for channel in 0..CHANNELS {
-            let column = |i: usize| {
-                let t = (i as f32 - COLUMNS as f32 / 2.0) / SAMPLE_RATE as f32;
-                let volts = match channel {
-                    0 => 5.0 * (t * 440.0 * TAU).sin() * (0.8 + 0.2 * (now * 2.0).sin()),
-                    1 => 8.0 * ((t * 220.0).rem_euclid(1.0) - 0.5),
-                    _ => 2.0 + (now * 0.5 * TAU).sin(),
-                };
-                (volts * 1000.0) as i16
+    fn new() -> Self {
+        let first = |setting| match setting {
+            Setting::Run | Setting::Time => 1,
+            Setting::Width => COLUMNS as i16,
+            Setting::Position => COLUMNS as i16 / 2,
+            Setting::Grid => 3,
+            _ => 0,
+        };
+        let (ranges, offsets) = ([0; CHANNELS], [0; CHANNELS]);
+        let picture = Picture { count: 0, time: 1, width: COLUMNS as i16, ranges, offsets };
+        let settings = Settings::new(first, picture);
+        Self { start: Instant::now(), settings, last: None, recording: None }
+    }
+
+    /// Volts after so many seconds.
+    fn signal(channel: usize, t: f64) -> f64 {
+        match channel {
+            0 => 5.0 * (t * 440.0 * TAU).sin() * (0.8 + 0.2 * (t * 2.0).sin()),
+            1 => 8.0 * ((t * 220.0).rem_euclid(1.0) - 0.5),
+            _ => 2.0 + (t * 0.5 * TAU).sin(),
+        }
+    }
+
+    fn change(&mut self, changes: &[(Setting, i16)]) -> Settings {
+        for (setting, value) in sorted(changes) {
+            let width = self.settings.get(Setting::Width);
+            let (low, high) = match setting {
+                Setting::Time => (1, 2000),
+                Setting::Width => (128, COLUMNS as i16),
+                Setting::Channel | Setting::Source | Setting::Mode | Setting::Edge => (0, 2),
+                Setting::Show | Setting::Grid => (0, 3),
+                Setting::Position => (0, width),
+                Setting::Scroll => ((128 - width) / 2, (width - 128) / 2),
+                Setting::Measure => (0, 4),
+                Setting::Level | Setting::Offset(_) => (-20_000, 20_000),
+                Setting::Range(_) => (0, RANGES.len() as i16 - 1),
+                Setting::Run | Setting::Coupling(_) => (0, 1),
             };
-            // One sample per column, so the lowest is also the highest.
-            for _ in 0..2 {
-                values.extend((0..COLUMNS).flat_map(|i| column(i).to_le_bytes()));
+            self.settings.set(setting, value.clamp(low, high));
+            if setting == Setting::Width {
+                self.settings.set(Setting::Position, value / 2);
             }
         }
+        self.settings
+    }
+
+    fn read(&mut self) -> Trace {
         // The Scope finishes a picture every 11 ms.
         std::thread::sleep(Duration::from_millis(11));
-        Trace::from_bytes(values.as_slice().try_into().expect("three channels of 512 pairs"))
+        if let Some(last) = self.last.as_ref().filter(|_| self.settings.get(Setting::Run) == 0) {
+            return last.clone();
+        }
+        let setup = Setup::from(&self.settings);
+        // The sine starts at the trigger.
+        let now = (self.start.elapsed().as_secs_f64() * 220.0).floor() / 220.0;
+        let position = self.settings.get(Setting::Position) as f64;
+        let seconds = setup.seconds_per_column();
+        let mut values = Vec::with_capacity(BYTES / 2);
+        for (channel, input) in setup.inputs.iter().enumerate() {
+            let columns: Vec<_> = (0..COLUMNS)
+                .map(|i| {
+                    if i >= setup.width {
+                        return (0, 0);
+                    }
+                    let t = now + (i as f64 - position) * seconds;
+                    let steps = setup.time_ms.min(32);
+                    let scale = 1000.0 * (RANGES[0] / input.range) as f64;
+                    (0..steps)
+                        .map(|step| Self::signal(channel, t + seconds * step as f64 / steps as f64))
+                        .map(|volts| (volts * scale + input.offset as f64 * 1000.0) as i16)
+                        .fold((i16::MAX, i16::MIN), |(l, h), v| (l.min(v), h.max(v)))
+                })
+                .collect();
+            values.extend(columns.iter().flat_map(|(low, _)| low.to_le_bytes()));
+            values.extend(columns.iter().flat_map(|(_, high)| high.to_le_bytes()));
+        }
+        let bytes = values.as_slice().try_into().expect("three channels of 512 pairs");
+        let mut trace = Trace::from_bytes(bytes);
+        trace.setup = Some(setup);
+        self.settings.picture.count += 1;
+        self.last = Some(trace.clone());
+        trace
+    }
+
+    fn samples(&mut self) -> Batch {
+        std::thread::sleep(PAUSE);
+        let Some((start, given)) = &mut self.recording else { return Batch::default() };
+        let due = (start.elapsed().as_secs_f64() * SAMPLE_RATE) as u64;
+        let frame = |i: u64| {
+            let volts = |ch| Self::signal(ch, i as f64 / SAMPLE_RATE);
+            std::array::from_fn(|ch| (volts(ch) * 1000.0) as i16)
+        };
+        let frames = (*given..due).map(frame).collect();
+        *given = due;
+        Batch { frames, lost: 0, gap: false }
     }
 }
 

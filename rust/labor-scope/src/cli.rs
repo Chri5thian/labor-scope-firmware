@@ -28,7 +28,8 @@ use ratatui::{
 use crate::{
     link::{Source, find},
     mcp,
-    record::{Recorded, clipped, record, save},
+    record::{Recorded, Taped, clipped, record, save, tape},
+    settings,
     trace::{CHANNELS, COLUMNS, Input, Measured, RANGES, Setup, Trace, WIDTHS},
 };
 
@@ -66,6 +67,18 @@ enum Command {
     Watch,
     /// List the connected Scopes
     List,
+    /// Show the settings of the Scope
+    Settings {
+        /// Print JSON, for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change settings of the Scope, such as: set time=5 range2=500mV
+    #[command(after_help = settings::HELP)]
+    Set {
+        #[arg(required = true, value_name = "NAME=VALUE", value_parser = settings::parse)]
+        changes: Vec<Change>,
+    },
     /// Measure the current picture
     Measure {
         /// Print JSON, for scripts
@@ -79,7 +92,9 @@ enum Command {
         #[arg(long)]
         overwrite: bool,
     },
-    /// Save every new picture to a .csv file, until Ctrl+C
+    /// Record all channels to a .wav or .csv file, until Ctrl+C
+    ///
+    /// Every sample, 48048 a second. With the original firmware: every new picture, to .csv only.
     Record {
         file: PathBuf,
         /// Stop after this time
@@ -92,6 +107,9 @@ enum Command {
     /// Run as an MCP server on standard input and output
     Mcp,
 }
+
+/// One argument can change all three channels.
+type Change = Vec<(settings::Setting, i16)>;
 
 #[derive(Clone, Debug, Args)]
 #[command(next_help_heading = "Connection")]
@@ -115,9 +133,9 @@ impl Connection {
     }
 }
 
-/// The Scope does not send these. If it is stopped: as they were when it stopped.
+/// The original firmware does not send these. If it is stopped: as they were when it stopped.
 #[derive(Clone, Debug, Args)]
-#[command(next_help_heading = "Settings, the same as on the Scope")]
+#[command(next_help_heading = "What the original firmware is set to. Version 5 says it itself")]
 struct Settings {
     /// Range: 5V, 4V, 3V, 2V, 1V, 500mV, 200mV or 100mV. One, or one per channel: 5V,1V,1V
     #[arg(long, global = true, value_delimiter = ',', default_value = "5V", value_parser = range)]
@@ -226,6 +244,28 @@ pub fn run() -> io::Result<()> {
             }
             Ok(())
         }
+        Command::Settings { json } => {
+            let Some(settings) = connection.open()?.settings()? else {
+                return Err(io::Error::other(
+                    "This Scope has its original firmware, which does not send its settings.",
+                ));
+            };
+            print_settings(&settings, json)
+        }
+        Command::Set { changes } => {
+            let changes = changes.concat();
+            let settings = connection.open()?.change(&changes)?;
+            for (setting, wanted) in changes {
+                let (name, now) = (settings::name(setting), settings.get(setting));
+                let now_text = settings::text(setting, now);
+                writeln!(io::stdout(), "{name}={now_text}")?;
+                if now != wanted {
+                    let wanted = settings::text(setting, wanted);
+                    eprintln!("{name}: the Scope cannot do {wanted} now, so it took {now_text}.");
+                }
+            }
+            Ok(())
+        }
         Command::Measure { json } => {
             let trace = connection.open()?.read()?;
             let setup = setup.fitted(&trace);
@@ -258,6 +298,19 @@ pub fn run() -> io::Result<()> {
             let length = seconds.map_or(Duration::MAX, Duration::from_secs_f64);
             let interrupted = interrupted();
             let mut source = connection.open()?;
+            if source.records()? {
+                let progress = |so_far: Taped| {
+                    bar.set_position(bar.elapsed().as_millis() as u64);
+                    bar.set_message(format!("{:.1} s", so_far.seconds()));
+                    interrupted.load(Ordering::Relaxed)
+                };
+                let done = tape(&file, &mut source, length, overwrite, progress);
+                bar.finish_and_clear();
+                let done = done?;
+                eprintln!("Saved {:.1} seconds to {}", done.seconds(), file.display());
+                warn_gaps(done);
+                return Ok(());
+            }
             let progress = |so_far: Recorded| {
                 bar.set_position(bar.elapsed().as_millis() as u64);
                 bar.set_message(format!("{} pictures", so_far.pictures));
@@ -272,6 +325,26 @@ pub fn run() -> io::Result<()> {
         }
         Command::Mcp => mcp::serve(connection, setup),
     }
+}
+
+fn warn_gaps(Taped { lost, gaps, .. }: Taped) {
+    if lost > 0 {
+        eprintln!("{lost} samples are missing, as this computer was too busy to fetch them.");
+    }
+    if gaps > 0 {
+        eprintln!(
+            "The Scope missed samples in {gaps} places, as it does when it saves its settings or a \
+             state. The time after that is a little too early."
+        );
+    }
+}
+
+fn print_settings(settings: &settings::Settings, json: bool) -> io::Result<()> {
+    if json {
+        return writeln!(io::stdout(), "{}", serde_json::json!(settings::map(settings)));
+    }
+    let mut out = io::stdout().lock();
+    settings::all(settings).try_for_each(|(name, value)| writeln!(out, "{name:<10} {value}"))
 }
 
 fn one(trace: &Trace, setup: &Setup) -> Recorded {

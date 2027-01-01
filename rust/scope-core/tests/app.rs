@@ -9,6 +9,7 @@ use scope_core::{
     menu::{Event, Screen},
     settings::Settings,
 };
+use scope_protocol::{Request, Samples, Setting, Settings as UsbSettings};
 
 #[derive(Default)]
 struct Disk {
@@ -97,6 +98,24 @@ impl Device {
             self.app.usb_request(&request(2));
         }
         bytes.as_chunks().0.iter().map(|&b| i16::from_le_bytes(b)).collect()
+    }
+}
+
+impl Device {
+    fn ask(&mut self, request: Request) -> Option<[u8; 768]> {
+        self.app.usb_request(&request.to_bytes());
+        let answer = self.app.usb_part();
+        assert!(self.app.usb_part().is_none(), "one answer");
+        answer
+    }
+    fn settings(&mut self, request: Request) -> UsbSettings {
+        UsbSettings::from_bytes(&self.ask(request).unwrap()).unwrap()
+    }
+    fn change(&mut self, setting: Setting, value: i16) -> i16 {
+        self.settings(Request::Change(setting, value)).get(setting)
+    }
+    fn recorded(&mut self, request: Request) -> Samples {
+        Samples::from_bytes(&self.ask(request).unwrap()).unwrap()
     }
 }
 
@@ -191,7 +210,7 @@ fn usb_parts() {
     assert!(!ask(&mut d, 2), "nothing before the first command 1");
     assert!(ask(&mut d, 1));
     assert!(d.app.usb_part().is_none(), "one part per request");
-    assert!(!ask(&mut d, 3));
+    assert!(!ask(&mut d, 9));
     d.app.usb_request(&[0xee, 0xff, 0xc0, 0xa4, 0, 0, 1, 0]);
     assert!(d.app.usb_part().is_none(), "wrong number");
     d.app.usb_request(&request(2));
@@ -391,4 +410,241 @@ fn inverted_board() {
         app.serial(byte, &mut disk, |out| reply.extend(out));
     }
     assert_eq!(reply[2..], [4095_u16, 4000, 0].map(u16::to_le_bytes).concat());
+}
+
+/// Two Scopes, one turned by hand and one by the computer, show the same. The steps are those from
+/// the values at the start.
+#[test]
+fn the_computer_does_what_the_knob_does() {
+    let hand = |item: i32, steps: i32| {
+        vec![Event::Click, Event::Turn(-20), Event::Turn(item), Event::Click, Event::Turn(steps)]
+    };
+    let second = hand(1, 1);
+    let cases: [(Setting, i16, Vec<Event>); 17] = [
+        (Setting::Run, 0, hand(0, -1)),
+        (Setting::Channel, 2, hand(1, 2)),
+        (Setting::Time, 10, hand(2, 3)),
+        (Setting::Time, 2000, hand(2, 99)),
+        (Setting::Scroll, 64, hand(3, 99)),
+        (Setting::Scroll, -5, hand(3, -5)),
+        (Setting::Range(0), 7, hand(4, 9)),
+        (Setting::Range(1), 2, [second.clone(), hand(4, 2)].concat()),
+        (Setting::Offset(0), -1200, hand(5, -12)),
+        (Setting::Coupling(0), 1, hand(6, 1)),
+        (Setting::Show, 3, hand(7, 3)),
+        (Setting::Mode, 2, hand(8, 2)),
+        (Setting::Edge, 1, hand(9, 1)),
+        (Setting::Level, 300, hand(10, 3)),
+        (Setting::Source, 1, hand(11, 1)),
+        (Setting::Position, 138, hand(12, 10)),
+        (Setting::Grid, 1, hand(13, -2)),
+    ];
+    for (setting, value, events) in cases {
+        let mut file = START.to_vec();
+        file[9] = 1; // a width of 256
+        let mut pair = [(); 2].map(|()| {
+            let mut device = Device::new(disk([("settings", file.clone())]));
+            device.open(Screen::Scope);
+            device
+        });
+        // To the same item, for the popup.
+        let last = events[events.len() - 5..events.len() - 1].to_vec();
+        let [by_hand, by_computer] = &mut pair;
+        by_hand.events(&events);
+        let chosen = by_hand.settings(Request::Settings).get(Setting::Channel);
+        if setting != Setting::Channel {
+            by_computer.change(Setting::Channel, chosen);
+        }
+        assert_eq!(by_computer.change(setting, value), value, "{setting:?}");
+        by_computer.events(&last);
+        let [a, b] = pair.each_mut().map(|device| device.settings(Request::Settings));
+        assert_eq!(a, b, "{setting:?}");
+        let pictures = pair.each_mut().map(|device| {
+            device.samples(30_000, [1500, 2048, 2500]);
+            // Until the popup of the knob is gone.
+            for _ in 0..300 {
+                device.frame();
+            }
+            device.app.canvas.pixels
+        });
+        assert!(pictures[0] == pictures[1], "{setting:?}");
+    }
+}
+
+#[test]
+fn the_computer_stays_within_the_menu() {
+    let mut d = Device::new(disk([("settings", START.into())]));
+    d.open(Screen::Scope);
+    for (setting, value, becomes) in [
+        (Setting::Time, 0, 1),
+        (Setting::Time, 3, 5),
+        (Setting::Time, i16::MAX, 2000),
+        (Setting::Width, 300, 128),
+        (Setting::Width, 256, 256),
+        (Setting::Scroll, 999, 64),
+        (Setting::Position, 999, 256),
+        (Setting::Position, -1, 0),
+        (Setting::Width, 128, 128),
+        (Setting::Scroll, 999, 0),
+        (Setting::Channel, 9, 2),
+        (Setting::Channel, -9, 0),
+        (Setting::Show, 9, 3),
+        (Setting::Mode, 9, 2),
+        (Setting::Edge, 9, 2),
+        (Setting::Source, 9, 2),
+        (Setting::Grid, 9, 3),
+        (Setting::Measure, 9, 4),
+        (Setting::Level, i16::MIN, -20_000),
+        (Setting::Range(2), 9, 7),
+        (Setting::Offset(1), i16::MAX, 20_000),
+        (Setting::Coupling(0), -1, 1),
+        (Setting::Run, -1, 1),
+    ] {
+        assert_eq!(d.change(setting, value), becomes, "{setting:?} {value}");
+        d.samples(600, [2048; 3]);
+        d.frame();
+    }
+    // A width in the middle of the trigger, as the Settings screen has it.
+    d.change(Setting::Width, 512);
+    assert_eq!(d.change(Setting::Width, 512), 512);
+    assert_eq!(d.settings(Request::Settings).get(Setting::Position), 256);
+    // With Fine Time every time is there.
+    d.open(Screen::Settings);
+    d.events(&[Event::Turn(3), Event::Click, Event::Turn(1), Event::Click]);
+    assert_eq!([3, 1234, 0].map(|ms| d.change(Setting::Time, ms)), [3, 1234, 1]);
+}
+
+/// On every screen, and also while the Scope is stopped.
+#[test]
+fn the_computer_sees_every_change() {
+    let mut d = Device::new(disk([("settings", START.into())]));
+    let start = d.settings(Request::Settings);
+    assert_eq!((start.picture.count, start.get(Setting::Time)), (0, 1));
+    d.change(Setting::Range(0), 3);
+    d.open(Screen::Scope);
+    assert_eq!(d.settings(Request::Settings).get(Setting::Range(0)), 3);
+    d.events(&[Event::Click, Event::Turn(4), Event::Click, Event::Turn(1)]);
+    assert_eq!(d.settings(Request::Settings).get(Setting::Range(0)), 4);
+
+    // The picture keeps its own range and time when it is stopped.
+    d.samples(48_000, [1848; 3]);
+    d.change(Setting::Run, 0);
+    d.samples(100, [1848; 3]);
+    let count = d.settings(Request::Settings).picture.count;
+    assert!(count > 10);
+    d.change(Setting::Range(0), 0);
+    d.change(Setting::Offset(1), 500);
+    d.change(Setting::Time, 50);
+    d.samples(48_000, [0; 3]);
+    let settings = d.settings(Request::Settings);
+    let picture = settings.picture;
+    assert_eq!((picture.count, picture.width), (count, 128));
+    assert_eq!((picture.ranges, picture.offsets, picture.time), ([4, 0, 0], [0; 3], 1));
+    assert_eq!((settings.get(Setting::Range(0)), settings.get(Setting::Time)), (0, 50));
+    // 0.976 V, five times as large.
+    assert_eq!(d.captured()[0], 4880);
+
+    d.change(Setting::Run, 1);
+    d.samples(48_000, [1848; 3]);
+    let picture = d.settings(Request::Settings).picture;
+    assert!(picture.count > count);
+    assert_eq!((picture.ranges, picture.offsets, picture.time), ([0; 3], [0, 500, 0], 50));
+}
+
+#[test]
+fn records_every_sample() {
+    let mut d = Device::new(Disk::default());
+    d.app.stream.use_memory(vec![[0; 3]; 1000].leak());
+    let mut number = 0;
+    let mut feed = |d: &mut Device, count| {
+        for _ in 0..count {
+            // Above the middle of the ADC, so a whole number of steps of 4.88 mV.
+            d.app.sample([2048 - number % 1000, 2048, 2048]);
+            number += 1;
+        }
+    };
+    let value = |i: u32| ((i % 1000) as f32 * 4.8828125) as i16;
+    feed(&mut d, 50);
+    assert!(d.recorded(Request::Samples).frames().is_empty(), "not before the start");
+    assert!(d.recorded(Request::Record).frames().is_empty());
+    let begun = 50;
+    // On every screen.
+    for (i, screen) in [Screen::Menu, Screen::Tuner, Screen::Scope].into_iter().enumerate() {
+        if screen != Screen::Menu {
+            d.open(screen);
+        }
+        feed(&mut d, 300);
+        let mut next = 300 * i as u32;
+        for waiting in [174, 48, 0, 0] {
+            let part = d.recorded(Request::Samples);
+            assert_eq!((part.first, part.waiting, part.gaps), (next, waiting, 0));
+            for frame in part.frames() {
+                assert_eq!(*frame, [value(begun + next), 0, 0]);
+                next += 1;
+            }
+        }
+        assert_eq!(next, 300 * (i as u32 + 1));
+    }
+
+    // Too slow: what fits is kept, and it goes on once that is fetched.
+    d.app.stream.gap();
+    feed(&mut d, 1700);
+    let mut next = 900;
+    while next < 1900 {
+        let part = d.recorded(Request::Samples);
+        assert_eq!((part.first, part.gaps), (next, 1));
+        next += part.frames().len() as u32;
+        // Lost too, as there are older ones.
+        feed(&mut d, 1);
+    }
+    assert_eq!(next, 1900);
+    let after = d.recorded(Request::Samples);
+    // 8 parts were fetched, and the sample after the last one is kept again.
+    assert_eq!((after.first, after.frames().len()), (900 + 1700 + 7, 1));
+    assert_eq!(after.frames()[0][0], value(begun + after.first));
+
+    assert!(d.ask(Request::StopRecording).is_none());
+    feed(&mut d, 10);
+    assert!(d.recorded(Request::Samples).frames().is_empty());
+    d.recorded(Request::Record);
+    feed(&mut d, 10);
+    let again = d.recorded(Request::Samples);
+    assert_eq!((again.first, again.gaps, again.frames().len()), (0, 0, 10));
+}
+
+#[test]
+fn holds_the_picture() {
+    let mut d = Device::new(disk([("settings", START.into())]));
+    d.open(Screen::Scope);
+    d.samples(20_000, [1848; 3]);
+    let held = d.settings(Request::Hold).picture;
+    let mut values = Vec::new();
+    for i in 0..8 {
+        // New pictures come in between all parts.
+        d.samples(5000, [2048 + 10 * i; 3]);
+        d.change(Setting::Range(0), i as i16);
+        values.extend(d.ask(Request::NextPart).unwrap());
+    }
+    assert!(d.ask(Request::NextPart).is_none(), "all parts sent");
+    let value = |i: usize| i16::from_le_bytes([values[2 * i], values[2 * i + 1]]);
+    for channel in 0..3 {
+        for half in 0..2 {
+            assert!((0..128).all(|i| value(1024 * channel + 512 * half + i) == 976));
+        }
+    }
+    assert_eq!(held.ranges, [0; 3]);
+    assert!(d.settings(Request::Settings).picture.count > held.count);
+    // The first two commands give what is there now, as in the original.
+    assert!(d.captured()[0] < 0);
+}
+
+/// Without memory nothing is kept, but the numbers go on.
+#[test]
+fn records_nothing_without_memory() {
+    let mut d = Device::new(Disk::default());
+    d.recorded(Request::Record);
+    d.samples(100, [0; 3]);
+    let part = d.recorded(Request::Samples);
+    assert_eq!((part.first, part.frames().len()), (0, 0));
+    assert_eq!(d.recorded(Request::Samples).first, 100);
 }

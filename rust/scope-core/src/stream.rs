@@ -1,0 +1,81 @@
+//! Keeps the samples of a recording until the computer fetches them.
+
+use scope_protocol::{Frame, Samples};
+
+#[derive(Debug)]
+pub struct Stream {
+    memory: &'static mut [Frame],
+    on: bool,
+    /// Where the oldest sample is, and how many there are.
+    start: usize,
+    len: usize,
+    /// Number of the oldest sample.
+    first: u32,
+    /// Samples that came in since the memory was full.
+    lost: u32,
+    gaps: u16,
+}
+
+impl Stream {
+    pub const fn new() -> Self {
+        Self { memory: &mut [], on: false, start: 0, len: 0, first: 0, lost: 0, gaps: 0 }
+    }
+
+    /// Gives it room for so many samples. Without any it loses them all.
+    pub fn use_memory(&mut self, memory: &'static mut [Frame]) {
+        self.memory = memory;
+        self.stop();
+    }
+
+    pub fn begin(&mut self) {
+        (self.start, self.len, self.first, self.lost, self.gaps) = (0, 0, 0, 0, 0);
+        self.on = true;
+    }
+
+    pub fn stop(&mut self) {
+        self.on = false;
+    }
+
+    /// The Scope did not sample for a while.
+    pub fn gap(&mut self) {
+        self.gaps = self.gaps.wrapping_add(1);
+    }
+
+    pub fn push(&mut self, frame: Frame) {
+        if !self.on {
+            return;
+        }
+        // Once full it stays so until all is fetched, so that only the first number of an answer is
+        // needed to see what is missing. It also costs no time when the computer is gone.
+        if self.lost > 0 || self.len == self.memory.len() {
+            self.lost = self.lost.wrapping_add(1).max(1);
+            return;
+        }
+        let at = (self.start + self.len) % self.memory.len();
+        self.memory[at] = frame;
+        self.len += 1;
+    }
+
+    /// Takes out the oldest samples.
+    pub fn take(&mut self) -> Samples {
+        let count = self.len.min(Samples::MOST);
+        let frames = (0..count).map(|i| self.memory[(self.start + i) % self.memory.len()]);
+        let samples = Samples::new(self.first, self.gaps, (self.len - count) as u16, frames);
+        self.first = self.first.wrapping_add(count as u32);
+        self.len -= count;
+        if self.len == 0 {
+            self.start = 0;
+            self.first = self.first.wrapping_add(self.lost);
+            self.lost = 0;
+        } else {
+            self.start = (self.start + count) % self.memory.len();
+        }
+        samples
+    }
+}
+
+impl Default for Stream {
+    fn default() -> Self {
+        Self::new()
+    }
+}

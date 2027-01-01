@@ -1,7 +1,12 @@
 //! The MCP server: lets an AI program measure and record. It opens the Scope for each call
 //! only, so that other programs can use it in between.
 
-use std::{collections::HashMap, io, path::PathBuf, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io,
+    path::PathBuf,
+    time::Duration,
+};
 
 use rmcp::{
     Json, RoleServer, ServiceExt,
@@ -16,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     cli::{Connection, offset, per_channel, range, width},
     link::{Source, find},
-    record,
+    record, settings,
     trace::{CHANNELS, Measured, Setup},
 };
 
@@ -28,8 +33,9 @@ struct Server {
     setup: Setup,
 }
 
-/// The Scope does not send its settings, so copy them from its screen. What is left out is as
-/// given on the command line of this server, or else the Scope's start setting.
+/// Only for a Scope with the original firmware, which does not send its settings: copy them from its
+/// screen. Version 5 says them itself, and then these do nothing. What is left out is as given on
+/// the command line of this server, or else the Scope's start setting.
 #[derive(Deserialize, JsonSchema)]
 struct Settings {
     /// Volts per grid line: 5, 4, 3, 2, 1, 0.5, 0.2 or 0.1. One value, or one per channel.
@@ -137,6 +143,34 @@ struct Reading {
 }
 
 #[derive(Serialize, JsonSchema)]
+struct Current {
+    /// Name and value of each setting. A number behind a name is the channel.
+    settings: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Changes {
+    /// Names and new values, such as {"time": 5, "range2": "500mV"}. The instructions of this server
+    /// name them all.
+    settings: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct Recorded {
+    path: PathBuf,
+    /// Length of a recording of all samples.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seconds: Option<f64>,
+    /// Samples that are missing, as the computer was too slow. Their time still counts.
+    lost: u64,
+    /// Places where the Scope itself missed samples, as it does when it saves a file.
+    gaps: usize,
+    /// Instead of `seconds`, with the original firmware: it only gives separate pictures.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pictures: Option<Saved>,
+}
+
+#[derive(Serialize, JsonSchema)]
 struct Saved {
     path: PathBuf,
     pictures: usize,
@@ -164,6 +198,32 @@ impl Server {
     #[tool(annotations(read_only_hint = true))]
     async fn list_scopes(&self) -> Result<Json<Ports>, String> {
         find().map(|ports| Json(Ports { ports })).map_err(|e| e.to_string())
+    }
+
+    /// Gives the settings of the Scope's own scope screen.
+    #[tool(annotations(read_only_hint = true))]
+    async fn get_settings(&self) -> Result<Json<Current>, String> {
+        let settings = with_scope(&self.connection, Source::settings).await?;
+        let settings = settings.ok_or(
+            "This Scope has its original firmware, which does not send its settings. Ask the user.",
+        )?;
+        Ok(Json(Current { settings: settings::map(&settings) }))
+    }
+
+    /// Changes settings of the Scope's own scope screen, and gives all as they are then. The Scope
+    /// takes the nearest value that it has.
+    #[tool]
+    async fn change_settings(
+        &self,
+        Parameters(Changes { settings }): Parameters<Changes>,
+    ) -> Result<Json<Current>, String> {
+        let change = |(name, value): (String, serde_json::Value)| {
+            let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+            settings::parse(&format!("{name}={value}"))
+        };
+        let changes = settings.into_iter().map(change).collect::<Result<Vec<_>, _>>()?.concat();
+        let settings = with_scope(&self.connection, move |source| source.change(&changes)).await?;
+        Ok(Json(Current { settings: settings::map(&settings) }))
     }
 
     /// Reads the picture on the Scope's screen: per channel the lowest, highest and mean
@@ -207,14 +267,15 @@ impl Server {
         .await
     }
 
-    /// Saves every new picture to a .csv file for some seconds. Answers when it is done.
-    /// There are gaps between the pictures.
+    /// Records all three channels to a .wav or .csv file for some seconds, 48048 samples a second
+    /// without gaps. Answers when it is done. With the original firmware it saves every new picture
+    /// instead, to .csv only, with gaps between them.
     #[tool]
     async fn record(
         &self,
         Parameters(Recording { seconds, file }): Parameters<Recording>,
         context: RequestContext<RoleServer>,
-    ) -> Result<Json<Saved>, String> {
+    ) -> Result<Json<Recorded>, String> {
         if !(seconds > 0.0 && seconds <= LONGEST) {
             return Err(format!("seconds: more than 0 and at most {LONGEST}"));
         }
@@ -222,10 +283,18 @@ impl Server {
         let (path, setup) = (full(path)?, settings.setup(self.setup)?);
         let length = Duration::from_secs_f64(seconds);
         with_scope(&self.connection, move |source| {
+            if source.records()? {
+                let stop = |_| context.ct.is_cancelled();
+                let done = record::tape(&path, source, length, overwrite, stop)?;
+                let record::Taped { lost, gaps, .. } = done;
+                let seconds = Some(done.seconds());
+                return Ok(Json(Recorded { path, seconds, lost, gaps, pictures: None }));
+            }
             let stop = |_| context.ct.is_cancelled();
             let done = record::record(&path, || source.read(), &setup, length, overwrite, stop)?;
             let record::Recorded { pictures, torn, clipped } = done;
-            Ok(Json(Saved { path, pictures, torn, clipped }))
+            let saved = Saved { path: path.clone(), pictures, torn, clipped };
+            Ok(Json(Recorded { path, seconds: None, lost: 0, gaps: 0, pictures: Some(saved) }))
         })
         .await
     }
@@ -234,10 +303,17 @@ impl Server {
 #[tool_handler(
     name = "labor-scope",
     instructions = "Measures and records the three channels of a Labor Scope, an oscilloscope \
-        for ±10 V synthesizer signals. The Scope only sends new pictures while its own scope \
-        screen is open, and it does not send its settings: ask the user for Range, Offset, \
-        Time and Scope Width if they changed them, or the volts and hertz are wrong. If the Scope is stopped, they \
-        are the ones from when it stopped."
+        for ±10 V synthesizer signals, and changes its settings. The Scope only makes new pictures \
+        while its own scope screen is open and it runs. A recording works on every screen. The \
+        settings: run=running|stopped, time=1..2000 (ms per grid line), width=128|256|512 \
+        (columns), channel=1|2|3, show=one|1+2|1+3|2+3, mode=auto|normal|single, \
+        edge=rising|falling|both, level=-20..20 (V), source=1|2|3 (of the trigger), \
+        position=0..512 (columns before the trigger), scroll=-256..256 (columns), \
+        grid=off|cross|dots|on, measure=vmin|vmax|vavg|vpp|vrms, and per channel, as in range2, or \
+        without a number for all three: range=5V|4V|3V|2V|1V|500mV|200mV|100mV, \
+        offset=-20..20 (V), coupling=dc|ac. With the original firmware get_settings fails: then \
+        ask the user for Range, Offset, Time and Scope Width if they changed them, or the volts and \
+        hertz are wrong. If such a Scope is stopped, they are the ones from when it stopped."
 )]
 impl rmcp::ServerHandler for Server {}
 

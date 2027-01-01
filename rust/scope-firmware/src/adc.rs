@@ -1,5 +1,7 @@
 //! The three inputs, 48048 times a second.
 
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use crate::board;
 use cortex_m::peripheral::NVIC;
 use heapless::spsc::{Consumer, Producer, Queue};
@@ -14,6 +16,12 @@ pub type Samples = Consumer<'static, [u16; 3]>;
 /// DMA channel 0 copies each three values to here.
 static mut LATEST: [u16; 3] = [0; 3];
 static mut QUEUE: Option<Producer<'static, [u16; 3]>> = None;
+static MISSED: AtomicBool = AtomicBool::new(false);
+
+/// Whether there are samples missing since the last call.
+pub fn missed() -> bool {
+    MISSED.swap(false, Ordering::Relaxed)
+}
 
 pub struct Adc {
     adc: pac::ADC,
@@ -107,6 +115,7 @@ impl Adc {
         let ran = self.stop();
         let result = act();
         if ran {
+            MISSED.store(true, Ordering::Relaxed);
             self.start();
         }
         result
@@ -143,7 +152,9 @@ fn DMA_IRQ_2() {
         let queue = &raw mut QUEUE;
         if let Some(queue) = &mut *queue {
             // A full queue means that the program is far behind: the newest values are lost.
-            let _ = queue.enqueue(raw);
+            if queue.enqueue(raw).is_err() {
+                MISSED.store(true, Ordering::Relaxed);
+            }
         }
     }
 }

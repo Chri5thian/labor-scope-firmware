@@ -4,7 +4,7 @@
 #![no_main]
 
 use panic_halt as _;
-use scope_core::app::App;
+use scope_core::{Frame, app::App};
 
 mod adc;
 mod board;
@@ -20,11 +20,19 @@ mod usb;
 #[cfg_attr(feature = "ram", unsafe(link_section = ".app"))]
 static mut APP: App = App::new();
 
+/// For a recording, until the computer fetches it: 0.7 seconds. There is little room when the
+/// program itself is in RAM too.
+const KEPT: usize = if cfg!(feature = "ram") { 1024 } else { 32_768 };
+static mut RECORDING: [Frame; KEPT] = [[0; _]; _];
+
 #[rp235x_hal::entry]
 fn main() -> ! {
     let app = &raw mut APP;
     // SAFETY: only here, and this runs once.
     let app = unsafe { &mut *app };
+    let recording = &raw mut RECORDING;
+    // SAFETY: as above.
+    app.stream.use_memory(unsafe { &mut *recording });
 
     let (mut p, usb_clock) = board::start();
     panel::start();
@@ -49,6 +57,9 @@ fn main() -> ! {
             usb.send(&part);
         }
 
+        if adc::missed() {
+            app.stream.gap();
+        }
         // The original handles each sample in the interrupt, so before what comes now.
         while let Some(raw) = samples.dequeue() {
             app.sample(raw);

@@ -5,6 +5,8 @@ pub mod cli;
 pub mod link;
 pub mod mcp;
 pub mod record;
+pub mod settings;
+pub mod timeline;
 pub mod trace;
 #[cfg(feature = "window")]
 pub mod window;

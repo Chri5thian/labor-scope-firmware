@@ -1,7 +1,7 @@
 MEMORY {
     /* All that is loaded is in RAM too. The names are those of cortex-m-rt. */
-    FLASH : ORIGIN = 0x20000000, LENGTH = 448K
-    RAM : ORIGIN = 0x20070000, LENGTH = 72K
+    FLASH : ORIGIN = 0x20000000, LENGTH = 456K
+    RAM : ORIGIN = 0x20072000, LENGTH = 64K
 }
 
 SECTIONS {

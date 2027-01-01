@@ -11,6 +11,8 @@
 //! event (all with the same time), [`App::frame`] if the last one is more than 10 ms ago, and
 //! [`App::serial`] for the bytes that came in, at most 255.
 
+use scope_protocol::{Request as UsbRequest, Setting, Settings as UsbSettings};
+
 use crate::{
     CHANNELS, SAMPLE_RATE,
     calibration_view::CalibrationView,
@@ -23,12 +25,13 @@ use crate::{
     menu::{Event, Screen, Ui},
     overlay::{Change, Overlay, Request, Route},
     scope::Scope,
-    scope_view::{PART, PARTS, ScopeView},
+    scope_view::{Columns, PART, PARTS, ScopeView, part},
     screen_saver::ScreenSaver,
     screens::{StateView, after_welcome, factory, welcome},
     settings::{Settings, SettingsView},
     spectrum::Spectrum,
     spectrum_view::SpectrumView,
+    stream::Stream,
     tuner::Tuner,
     tuner_view::TunerView,
     voltmeter::Voltmeter,
@@ -139,6 +142,14 @@ pub struct App {
     asked: bool,
     /// The part that goes next, or [`PARTS`] when all of them are sent.
     part: usize,
+    /// The captured screens as the computer asked to hold them, if it did.
+    held: Columns,
+    holds: bool,
+    /// The computer asked for the settings, or for samples.
+    asked_settings: bool,
+    asked_samples: bool,
+    /// The recording of the computer.
+    pub stream: Stream,
 
     serial: Serial,
     /// Measured by the factory's test computer.
@@ -176,6 +187,11 @@ impl App {
             tuner_view: TunerView::new(),
             asked: false,
             part: PARTS,
+            held: [[0; _]; _],
+            holds: false,
+            asked_settings: false,
+            asked_samples: false,
+            stream: Stream::new(),
             serial: Serial::Start,
             points: [[Point { adc: 0.0, mv: 0 }; POINTS]; CHANNELS],
         }
@@ -210,6 +226,7 @@ impl App {
     pub fn sample(&mut self, raw: [u16; CHANNELS]) {
         let screen = self.overlay.current();
         let frame = self.input.frame(raw, screen != Screen::Voltmeter);
+        self.stream.push(frame);
         match screen {
             Screen::Scope => self.scope.push(frame),
             Screen::Lissajous => self.lissajous.push(frame),
@@ -405,17 +422,33 @@ impl App {
         true
     }
 
-    /// Takes a request of the computer: a fixed number, two bytes that are not looked at, and the
-    /// command. 1 asks for the first part of the captured screens and 2 for the next one.
+    /// Takes a request of the computer. The original only knows the first two.
     pub fn usb_request(&mut self, request: &[u8; 8]) {
-        let [a, b, c, d, _, _, low, high] = *request;
-        if u32::from_le_bytes([a, b, c, d]) != 0xa5c0_ffee {
-            return;
-        }
-        match u16::from_le_bytes([low, high]) {
-            1 => (self.asked, self.part) = (true, 0),
-            2 => self.asked = true,
-            _ => {}
+        match UsbRequest::from_bytes(request) {
+            Some(UsbRequest::FirstPart) => {
+                (self.asked, self.part, self.holds) = (true, 0, false);
+            }
+            Some(UsbRequest::NextPart) => self.asked = true,
+            Some(UsbRequest::Settings) => self.asked_settings = true,
+            Some(UsbRequest::Hold) => {
+                self.held = *self.scope_view.columns();
+                (self.asked_settings, self.part, self.holds) = (true, 0, true);
+            }
+            Some(UsbRequest::Change(setting, value)) => {
+                if setting == Setting::Width {
+                    self.settings.set_width(value, &mut self.scope);
+                } else {
+                    self.scope_view.set(setting, value, &mut self.scope, &mut self.input.ac);
+                }
+                self.asked_settings = true;
+            }
+            Some(UsbRequest::Record) => {
+                self.stream.begin();
+                self.asked_samples = true;
+            }
+            Some(UsbRequest::Samples) => self.asked_samples = true,
+            Some(UsbRequest::StopRecording) => self.stream.stop(),
+            None => {}
         }
     }
 
@@ -424,12 +457,20 @@ impl App {
     /// As in the original, a new scope screen can arrive between two parts, and a request after
     /// the last part gets no answer.
     pub fn usb_part(&mut self) -> Option<[u8; PART]> {
+        if core::mem::take(&mut self.asked_settings) {
+            let value = |setting| self.scope_view.setting(setting, &self.scope, &self.input.ac);
+            return Some(UsbSettings::new(value, self.scope_view.picture()).to_bytes());
+        }
+        if core::mem::take(&mut self.asked_samples) {
+            return Some(self.stream.take().to_bytes());
+        }
         if !self.asked || self.part >= PARTS {
             return None;
         }
         self.asked = false;
         self.part += 1;
-        Some(self.scope_view.part(self.part - 1))
+        let columns = if self.holds { &self.held } else { self.scope_view.columns() };
+        Some(part(columns, self.part - 1))
     }
 
     /// Takes a byte from the factory's test computer, which calibrates with 21 known voltages.

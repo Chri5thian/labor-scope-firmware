@@ -24,6 +24,7 @@ pub mod settings;
 pub mod spectrum;
 pub mod spectrum_view;
 pub mod storage;
+pub mod stream;
 pub mod text;
 pub mod trig;
 pub mod tuner;
@@ -31,9 +32,8 @@ pub mod tuner_view;
 pub mod voltmeter;
 pub mod voltmeter_view;
 
-pub const CHANNELS: usize = 3;
+pub use scope_protocol::{CHANNELS, Frame};
 pub const SAMPLE_RATE: u32 = 48_000;
-pub type Frame = [i16; CHANNELS];
 
 /// Vertical zoom steps, shared by the scope and the Lissajous view.
 pub const GAINS: [f32; 8] = [1.0, 1.25, 5.0 / 3.0, 2.5, 5.0, 10.0, 25.0, 50.0];

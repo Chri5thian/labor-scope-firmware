@@ -11,6 +11,7 @@ use scope_core::{
     canvas::{HEIGHT, WIDTH},
     menu::Event,
 };
+use scope_protocol::Request;
 
 /// What the program does to the outside, in this order.
 #[derive(Debug, PartialEq)]
@@ -259,7 +260,12 @@ fn replay(name: &str) {
 
             // The main loop, as the program for the chip has to do it.
             if usb.len() >= 8 {
-                app.usb_request(&std::array::from_fn(|_| usb.pop_front().unwrap()));
+                let request = std::array::from_fn(|_| usb.pop_front().unwrap());
+                // New: the original does not answer any others.
+                let old = [Request::FirstPart, Request::NextPart];
+                if Request::from_bytes(&request).is_none_or(|request| old.contains(&request)) {
+                    app.usb_request(&request);
+                }
             }
             if usb_empty && let Some(part) = app.usb_part() {
                 log.borrow_mut().push(Out::Usb(part.into()));

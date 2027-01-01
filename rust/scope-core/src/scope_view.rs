@@ -1,5 +1,8 @@
 //! The scope screen: waveform, grid, trigger marks, and its settings.
 
+pub use scope_protocol::{PART, PARTS};
+use scope_protocol::{Picture, Setting};
+
 use crate::{
     CHANNELS, GAINS, SAMPLE_RATE,
     assets::{ARROW, SMALL, TITLE},
@@ -63,9 +66,6 @@ const MEASUREMENTS: [&str; 5] = ["Vmin", "Vmax", "Vavg", "Vpp", "Vrms"];
 
 /// Size of the saved settings.
 pub const SAVED: usize = 36;
-/// The captured screens go over USB in this many parts of [`PART`] bytes.
-pub const PARTS: usize = 8;
-pub const PART: usize = 768;
 
 /// Where a trace is drawn: row of 0 V and pixels for full scale.
 #[derive(Clone, Copy)]
@@ -83,6 +83,9 @@ impl Lane {
     }
 }
 
+/// Captured screens: per channel all minima, then all maxima, as in the original's memory.
+pub type Columns = [[i16; 2 * MAX_WIDTH]; CHANNELS];
+
 #[derive(Clone, Debug)]
 pub struct ScopeView {
     pub channel: u8,
@@ -92,14 +95,15 @@ pub struct ScopeView {
     pub measure: u8,
     /// Columns the shown window is moved from the middle of the captured screen.
     pub scroll: i16,
-    /// Captured screens: per channel all minima, then all maxima, as in the original's memory.
-    columns: [[i16; 2 * MAX_WIDTH]; CHANNELS],
+    columns: Columns,
     stats: [Stats; CHANNELS],
     /// First shown column. None until there is data.
     start: Option<i16>,
     /// The last start without a finished screen at that moment. Only another one than this moves
     /// a stopped screen, so a change just before a finished screen and back after it does not.
     last_start: i16,
+    /// How [`Self::columns`] was made, for the computer.
+    picture: Picture,
 }
 
 impl ScopeView {
@@ -114,6 +118,13 @@ impl ScopeView {
             stats: [Stats::ZERO; CHANNELS],
             start: None,
             last_start: 0,
+            picture: Picture {
+                count: 0,
+                time: 1,
+                width: MAX_WIDTH as i16,
+                ranges: [0; CHANNELS],
+                offsets: [0; CHANNELS],
+            },
         }
     }
 
@@ -134,6 +145,13 @@ impl ScopeView {
                     (min[i], max[i]) = (column.min, column.max);
                 }
             }
+            self.picture = Picture {
+                count: self.picture.count.wrapping_add(1),
+                time: scope.captured_span() as i16 + 1,
+                width: scope.width as i16,
+                ranges: scope.channels.each_ref().map(|channel| channel.range.gain as i16),
+                offsets: scope.channels.each_ref().map(|channel| channel.range.offset_mv),
+            };
             scope.release();
             self.start = Some(start);
         } else if start != self.last_start {
@@ -192,14 +210,7 @@ impl ScopeView {
             Item::Offset => range.offset_mv = step_mv(range.offset_mv, steps),
             Item::Coupling => ac[ch] = step(ac[ch] as u8, steps, 1) == 1,
             Item::Show => self.show = step(self.show, steps, PAIRS.len() as u8),
-            Item::Mode => {
-                let old = scope.mode;
-                scope.mode = MODES[wide(old as u8, 2) as usize];
-                scope.unhold();
-                if scope.mode != old && scope.mode != Mode::Single && !scope.running {
-                    scope.run();
-                }
-            }
+            Item::Mode => set_mode(scope, MODES[wide(scope.mode as u8, 2) as usize]),
             Item::Edge => scope.edge = EDGES[wide(scope.edge as u8, 2) as usize],
             Item::Level => scope.level_mv = step_mv(scope.level_mv, steps),
             Item::Source => scope.source = wide(scope.source, last_channel),
@@ -210,6 +221,78 @@ impl ScopeView {
             Item::Measure => {
                 self.measure = step(self.measure, steps, MEASUREMENTS.len() as u8 - 1);
             }
+        }
+    }
+
+    /// How the captured screens were made.
+    pub fn picture(&self) -> Picture {
+        self.picture
+    }
+
+    /// A setting for the computer. The width is the one of the scope, like the others.
+    pub fn setting(&self, setting: Setting, scope: &Scope, ac: &[bool; CHANNELS]) -> i16 {
+        let range = |ch: u8| scope.channels[ch as usize].range;
+        match setting {
+            Setting::Run => scope.running as i16,
+            Setting::Time => scope.time.span() as i16 + 1,
+            Setting::Width => scope.width as i16,
+            Setting::Channel => self.channel as i16,
+            Setting::Show => self.show as i16,
+            Setting::Mode => scope.mode as i16,
+            Setting::Edge => scope.edge as i16,
+            Setting::Level => scope.level_mv,
+            Setting::Source => scope.source as i16,
+            Setting::Position => scope.pretrigger,
+            Setting::Scroll => self.scroll,
+            Setting::Grid => self.grid as i16,
+            Setting::Measure => self.measure as i16,
+            Setting::Range(ch) => range(ch).gain as i16,
+            Setting::Offset(ch) => range(ch).offset_mv,
+            Setting::Coupling(ch) => ac[ch as usize] as i16,
+        }
+    }
+
+    /// Does what turning the knob until `value` would do. Takes the nearest value that the menu can
+    /// reach, and for the time the next longer one. The width is not for here, see
+    /// [`crate::settings::Settings::set_width`].
+    pub fn set(
+        &mut self,
+        setting: Setting,
+        value: i16,
+        scope: &mut Scope,
+        ac: &mut [bool; CHANNELS],
+    ) {
+        let up_to = |last: usize| value.clamp(0, last as i16) as u8;
+        let mv = value.clamp(-(LIMIT_MV as i16), LIMIT_MV as i16);
+        match setting {
+            Setting::Run if (value != 0) == scope.running => {}
+            Setting::Run if value != 0 => scope.run(),
+            Setting::Run => scope.stop(),
+            Setting::Time => set_span(scope, value.clamp(1, 2000) - 1),
+            Setting::Width => {}
+            Setting::Channel => {
+                self.channel = up_to(CHANNELS - 1);
+                if self.show == 0 {
+                    scope.source = self.channel;
+                }
+            }
+            Setting::Show => self.show = up_to(PAIRS.len()),
+            Setting::Mode => set_mode(scope, MODES[up_to(MODES.len() - 1) as usize]),
+            Setting::Edge => scope.edge = EDGES[up_to(EDGES.len() - 1) as usize],
+            Setting::Level => scope.level_mv = mv,
+            Setting::Source => scope.source = up_to(CHANNELS - 1),
+            Setting::Position => scope.pretrigger = value.clamp(0, scope.width as i16),
+            Setting::Scroll => {
+                let limit = (scope.width as i16 - SCREEN) / 2;
+                self.scroll = value.clamp(-limit, limit);
+            }
+            Setting::Grid => self.grid = up_to(GRIDS.len() - 1),
+            Setting::Measure => self.measure = up_to(MEASUREMENTS.len() - 1),
+            Setting::Range(ch) => {
+                scope.channels[ch as usize].range.gain = up_to(GAINS.len() - 1);
+            }
+            Setting::Offset(ch) => scope.channels[ch as usize].range.offset_mv = mv,
+            Setting::Coupling(ch) => ac[ch as usize] = value != 0,
         }
     }
 
@@ -422,14 +505,7 @@ impl ScopeView {
             channel.range = Range { offset_mv: value(6 * ch + 2), gain };
             ac[ch] = saved[6 * ch + 4] != 0;
         }
-        scope.time = match scope.time {
-            TimeBase::Fine(_) => TimeBase::Fine(value(20).clamp(0, 1999) as u16),
-            // The first step that is long enough. Longer than all of them changes nothing.
-            TimeBase::Preset(old) => {
-                let step = TIME_STEPS.iter().position(|&span| value(20) as u16 <= span);
-                TimeBase::Preset(step.map_or(old, |i| i as u8))
-            }
-        };
+        set_span(scope, value(20));
         self.scroll = value(24).clamp(-SCROLL, SCROLL);
         self.channel = saved[26].min(CHANNELS as u8 - 1);
         self.show = saved[27].min(PAIRS.len() as u8);
@@ -441,15 +517,20 @@ impl ScopeView {
         self.grid = saved[35].min(GRIDS.len() as u8 - 1);
     }
 
-    /// Part `i`, below [`PARTS`], of the captured screens as little-endian values.
-    pub fn part(&self, i: usize) -> [u8; PART] {
-        let values = &self.columns.as_flattened()[i * PART / 2..][..PART / 2];
-        let mut out = [0; PART];
-        for (bytes, value) in out.as_chunks_mut().0.iter_mut().zip(values) {
-            *bytes = value.to_le_bytes();
-        }
-        out
+    /// The captured screens.
+    pub fn columns(&self) -> &Columns {
+        &self.columns
     }
+}
+
+/// Part `i`, below [`PARTS`], of captured screens as little-endian values.
+pub fn part(columns: &Columns, i: usize) -> [u8; PART] {
+    let values = &columns.as_flattened()[i * PART / 2..][..PART / 2];
+    let mut out = [0; PART];
+    for (bytes, value) in out.as_chunks_mut().0.iter_mut().zip(values) {
+        *bytes = value.to_le_bytes();
+    }
+    out
 }
 
 impl Default for ScopeView {
@@ -478,6 +559,25 @@ impl Pen {
         self.last = (low as i16, high as i16);
         c.line(x, self.lane.middle - self.last.0, x, self.lane.middle - self.last.1, true);
     }
+}
+
+fn set_mode(scope: &mut Scope, mode: Mode) {
+    let old = core::mem::replace(&mut scope.mode, mode);
+    scope.unhold();
+    if mode != old && mode != Mode::Single && !scope.running {
+        scope.run();
+    }
+}
+
+/// The first step that is long enough. Longer than all of them changes nothing.
+fn set_span(scope: &mut Scope, span: i16) {
+    scope.time = match scope.time {
+        TimeBase::Fine(_) => TimeBase::Fine(span.clamp(0, 1999) as u16),
+        TimeBase::Preset(old) => {
+            let step = TIME_STEPS.iter().position(|&long| span as u16 <= long);
+            TimeBase::Preset(step.map_or(old, |i| i as u8))
+        }
+    };
 }
 
 fn step_mv(value: i16, steps: i32) -> i16 {

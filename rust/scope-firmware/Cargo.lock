@@ -832,6 +832,7 @@ name = "scope-core"
 version = "0.1.0"
 dependencies = [
  "littlefs-rust-core",
+ "scope-protocol",
 ]
 
 [[package]]
@@ -847,6 +848,10 @@ dependencies = [
  "scope-core",
  "usb-device",
 ]
+
+[[package]]
+name = "scope-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "scopeguard"

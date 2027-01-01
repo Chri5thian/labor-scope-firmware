@@ -1,13 +1,18 @@
-//! Writes pictures to files.
+//! Writes pictures and recordings to files.
 
 use std::{
     fs::{File, OpenOptions},
-    io::{self, BufWriter, Write},
+    io::{self, BufWriter, Seek, SeekFrom, Write},
     path::Path,
     time::{Duration, Instant},
 };
 
-use crate::trace::{CHANNELS, Setup, Trace};
+use scope_protocol::Frame;
+
+use crate::{
+    link::{Batch, Source},
+    trace::{CHANNELS, SAMPLE_RATE, Setup, Trace},
+};
 
 /// Creates `path`. Does not replace a file unless `overwrite` is set.
 fn create(path: &Path, overwrite: bool) -> io::Result<BufWriter<File>> {
@@ -76,7 +81,7 @@ impl Recorder {
         if is_wav(path) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "The Scope's own firmware sends separate pictures, with gaps between them, so a \
+                "The original firmware sends separate pictures, with gaps between them, so a \
                  recording cannot be a WAV file. Use .csv, or save one picture as .wav.",
             ));
         }
@@ -180,6 +185,133 @@ impl Recorder {
     }
 }
 
+/// What is in a recording without gaps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Taped {
+    pub samples: u64,
+    /// Samples that are missing because the computer was too slow. They still count in the time.
+    pub lost: u64,
+    /// Places where the Scope itself missed samples, as it does when it saves a file. It does not
+    /// know how many, so the time after it is too early.
+    pub gaps: usize,
+}
+
+impl Taped {
+    pub fn seconds(&self) -> f64 {
+        self.samples as f64 / SAMPLE_RATE
+    }
+}
+
+/// Saves every sample: WAV when the name ends in .wav, otherwise CSV.
+pub struct Tape {
+    out: BufWriter<File>,
+    wav: bool,
+    last: Frame,
+    flushed: u64,
+    pub done: Taped,
+}
+
+impl Tape {
+    pub fn create(path: &Path, overwrite: bool) -> io::Result<Self> {
+        let mut out = create(path, overwrite)?;
+        let wav = is_wav(path);
+        if wav {
+            write_wav_header(&mut out, SAMPLE_RATE, 0)?;
+        } else {
+            writeln!(out, "time_s,ch1_v,ch2_v,ch3_v")?;
+        }
+        Ok(Self { out, wav, last: [0; CHANNELS], flushed: 0, done: Taped::default() })
+    }
+
+    /// Adds samples. In a WAV file the value before missing samples fills their place.
+    pub fn add(&mut self, batch: &Batch) -> io::Result<()> {
+        let more = batch.lost + batch.frames.len() as u64;
+        if self.wav && self.done.samples + more > WAV_FRAMES {
+            return Err(io::Error::other("A WAV file cannot be longer than 2 hours."));
+        }
+        if self.wav {
+            for _ in 0..batch.lost {
+                write_wav_frame(&mut self.out, self.last)?;
+            }
+        }
+        self.done.samples += batch.lost;
+        self.done.lost += batch.lost;
+        self.done.gaps += batch.gap as usize;
+        for &frame in &batch.frames {
+            if self.wav {
+                write_wav_frame(&mut self.out, frame)?;
+            } else {
+                let [a, b, c] = frame.map(|mv| mv as f32 / 1000.0);
+                let time = self.done.seconds();
+                writeln!(self.out, "{time:.7},{a:.3},{b:.3},{c:.3}")?;
+            }
+            self.done.samples += 1;
+            self.last = frame;
+        }
+        // Every second, so that a crash costs no more than that.
+        if self.done.samples - self.flushed > SAMPLE_RATE as u64 {
+            self.flush()?;
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flushed = self.done.samples;
+        if self.wav {
+            self.out.seek(SeekFrom::Start(0))?;
+            write_wav_header(&mut self.out, SAMPLE_RATE, self.done.samples as u32)?;
+            self.out.seek(SeekFrom::End(0))?;
+        }
+        self.out.flush()
+    }
+
+    pub fn finish(mut self) -> io::Result<Taped> {
+        self.flush()?;
+        Ok(self.done)
+    }
+}
+
+fn write_wav_frame(out: &mut impl Write, frame: Frame) -> io::Result<()> {
+    frame.iter().try_for_each(|&mv| out.write_all(&(mv as f32 / 10_000.0).to_le_bytes()))
+}
+
+/// Records every sample, until there are so many seconds of them or `stop` says so.
+pub fn tape(
+    path: &Path,
+    source: &mut Source,
+    length: Duration,
+    overwrite: bool,
+    mut stop: impl FnMut(Taped) -> bool,
+) -> io::Result<Taped> {
+    let samples = (length.as_secs_f64() * SAMPLE_RATE).round() as u64;
+    if is_wav(path) && length != Duration::MAX && samples > WAV_FRAMES {
+        let why = "A WAV file cannot be longer than 2 hours. Use .csv, or a shorter time.";
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
+    // Before the file, so that a silent Scope does not leave an empty one.
+    source.start_recording()?;
+    let mut tape = Tape::create(path, overwrite).inspect_err(|_| {
+        source.stop_recording().ok();
+    })?;
+    let mut work = || {
+        while tape.done.samples < samples && !stop(tape.done) {
+            let mut batch = source.samples()?;
+            let room = samples - tape.done.samples;
+            batch.lost = batch.lost.min(room);
+            batch.frames.truncate((room - batch.lost) as usize);
+            tape.add(&batch)?;
+        }
+        Ok(())
+    };
+    let result: io::Result<()> = work();
+    // What was recorded counts, also if the Scope is gone by now.
+    source.stop_recording().ok();
+    let done = tape.finish()?;
+    result.map(|()| done).map_err(|e| {
+        io::Error::new(e.kind(), format!("{e} The first {:.1} seconds are saved.", done.seconds()))
+    })
+}
+
 /// Whether a signal is larger than the Range setting allows.
 pub fn clipped(trace: &Trace, setup: &Setup) -> bool {
     (0..CHANNELS).any(|channel| trace.clipped(channel, setup))
@@ -241,11 +373,16 @@ fn write_rows(
     Ok(())
 }
 
+/// Bytes of one sample of all channels in a WAV file.
+const FRAME: u16 = 4 * CHANNELS as u16;
+const WAV_HEADER: u32 = 44;
+/// The sizes in a WAV file have 32 bits. This is 2 hours.
+const WAV_FRAMES: u64 = ((u32::MAX - WAV_HEADER) / FRAME as u32) as u64;
+
 /// Three channels of 32 bit floats: volts / 10, so that 10 V is full scale.
-fn write_wav(out: &mut impl Write, trace: &Trace, setup: &Setup) -> io::Result<()> {
-    const FRAME: u16 = 4 * CHANNELS as u16;
-    let rate = (1.0 / setup.seconds_per_column()).round() as u32;
-    let size = setup.width as u32 * FRAME as u32;
+fn write_wav_header(out: &mut impl Write, rate: f64, frames: u32) -> io::Result<()> {
+    let rate = rate.round() as u32;
+    let size = frames * FRAME as u32;
     out.write_all(b"RIFF")?;
     out.write_all(&(36 + size).to_le_bytes())?;
     out.write_all(b"WAVEfmt ")?;
@@ -257,7 +394,11 @@ fn write_wav(out: &mut impl Write, trace: &Trace, setup: &Setup) -> io::Result<(
     out.write_all(&FRAME.to_le_bytes())?;
     out.write_all(&32u16.to_le_bytes())?;
     out.write_all(b"data")?;
-    out.write_all(&size.to_le_bytes())?;
+    out.write_all(&size.to_le_bytes())
+}
+
+fn write_wav(out: &mut impl Write, trace: &Trace, setup: &Setup) -> io::Result<()> {
+    write_wav_header(out, 1.0 / setup.seconds_per_column(), setup.width as u32)?;
     let channels: [Vec<_>; CHANNELS] = std::array::from_fn(|ch| trace.volts(ch, setup).collect());
     for i in 0..setup.width {
         for channel in &channels {

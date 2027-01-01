@@ -25,12 +25,23 @@ struct Firmware {
     sent: usize,
     /// Stops answering after this many parts.
     silent_after: usize,
+    /// The program asked for settings, to see which firmware this is. The part after that does not
+    /// count.
+    probed: bool,
 }
 
 impl Firmware {
     fn new(picture: Vec<u8>) -> Self {
         let out = VecDeque::new();
-        Self { picture, part: 8, out, change: None, sent: 0, silent_after: usize::MAX }
+        Self {
+            picture,
+            part: 8,
+            out,
+            change: None,
+            sent: 0,
+            silent_after: usize::MAX,
+            probed: false,
+        }
     }
 }
 
@@ -43,7 +54,14 @@ impl Write for Firmware {
         match command {
             1 => self.part = 0,
             2 => {}
-            _ => return Ok(8),
+            _ => {
+                self.probed = true;
+                return Ok(8);
+            }
+        }
+        if std::mem::take(&mut self.probed) {
+            self.out.extend(&self.picture[..768]);
+            return Ok(8);
         }
         if self.part < 8 && self.sent < self.silent_after {
             self.out.extend(&self.picture[self.part * 768..][..768]);

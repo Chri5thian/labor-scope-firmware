@@ -1,9 +1,11 @@
 //! What the Scope sends: the picture on its scope screen, as the lowest and highest value per
-//! column. The range, offset and time are not in it, so [`Setup`] has to say them.
+//! column. The range, offset and time are not in it. Version 5 sends them apart, and for the
+//! original firmware the user has to say them: [`Setup`].
 
 use rmcp::schemars;
 
-pub const CHANNELS: usize = 3;
+pub use scope_protocol::CHANNELS;
+
 pub const COLUMNS: usize = 512;
 /// Bytes of one whole picture.
 pub const BYTES: usize = CHANNELS * 2 * COLUMNS * 2;
@@ -13,12 +15,14 @@ pub const SAMPLE_RATE: f64 = 48_000_000.0 / 333.0 / 3.0;
 pub const RANGES: [f32; 8] = [5.0, 4.0, 3.0, 2.0, 1.0, 0.5, 0.2, 0.1];
 pub const WIDTHS: [usize; 3] = [128, 256, 512];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Trace {
     /// Lowest and highest value per column, in millivolts after range and offset.
     columns: Box<[[[i16; COLUMNS]; 2]; CHANNELS]>,
     /// The Scope captured a new picture during the transfer, so parts can be of two pictures.
     pub torn: bool,
+    /// How the picture was made, if the Scope says so.
+    pub setup: Option<Setup>,
 }
 
 impl Trace {
@@ -29,7 +33,7 @@ impl Trace {
         {
             *to = from;
         }
-        Self { columns, torn: false }
+        Self { columns, torn: false, setup: None }
     }
 
     /// Whether the values are the same, torn or not.
@@ -114,7 +118,7 @@ pub struct Input {
     pub offset: f32,
 }
 
-/// The settings on the Scope that it does not send.
+/// The settings on the Scope that say what its picture means.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Setup {
     pub inputs: [Input; CHANNELS],
@@ -136,9 +140,10 @@ impl Default for Setup {
 }
 
 impl Setup {
-    /// With a smaller width if the Scope uses fewer columns.
+    /// What the Scope says itself, or else this one, with a smaller width if the Scope uses fewer
+    /// columns.
     pub fn fitted(self, trace: &Trace) -> Self {
-        Self { width: self.width.min(trace.used_width()), ..self }
+        trace.setup.unwrap_or_else(|| Self { width: self.width.min(trace.used_width()), ..self })
     }
 
     pub fn seconds_per_column(&self) -> f64 {
@@ -170,11 +175,23 @@ const NOISE: f64 = 0.1;
 
 impl Measured {
     pub fn new(trace: &Trace, channel: usize, setup: &Setup) -> Self {
+        let clipped = trace.clipped(channel, setup);
+        Self::of(trace.volts(channel, setup), setup.seconds_per_column(), clipped)
+    }
+
+    /// When only the lowest and highest volts are known.
+    pub fn span(min: f32, max: f32) -> Self {
+        let (mean, rms, frequency) = (None, None, None);
+        Self { min, max, peak_to_peak: max - min, mean, rms, frequency, clipped: false }
+    }
+
+    /// Measures the lowest and highest volts of steps in a row, which each take `seconds`.
+    pub fn of(steps: impl Iterator<Item = (f32, f32)>, seconds: f64, clipped: bool) -> Self {
         let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
         let (mut sum, mut heights) = (0.0f64, 0.0f64);
         let (mut least, mut most) = (0.0f64, 0.0f64);
-        let mut middles = Vec::with_capacity(setup.width);
-        for (low, high) in trace.volts(channel, setup) {
+        let mut middles = Vec::with_capacity(steps.size_hint().0);
+        for (low, high) in steps {
             (min, max) = (min.min(low), max.max(high));
             let (low, high) = (low as f64, high as f64);
             let middle = (low + high) / 2.0;
@@ -186,7 +203,6 @@ impl Measured {
             middles.push(middle);
         }
         let count = middles.len() as f64;
-        let clipped = trace.clipped(channel, setup);
         // The signal can be anywhere between the lowest and highest value of a column.
         let unknown = heights / count;
         let sure = |unknown: f64, allowed: f64| unknown <= allowed.max(NOISE);
@@ -203,7 +219,7 @@ impl Measured {
             rms: (!clipped && sure(most - least, rms / 5.0)).then_some(rms as f32),
             frequency: periods_per_column(&middles)
                 .filter(|_| sure(unknown, peak_to_peak / 4.0))
-                .map(|f| f / setup.seconds_per_column()),
+                .map(|f| f / seconds),
             clipped,
         }
     }

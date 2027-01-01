@@ -99,6 +99,16 @@ impl Settings {
         }
     }
 
+    /// Changes the scope width for the computer, if there is one of so many columns.
+    pub fn set_width(&mut self, columns: i16, scope: &mut Scope) {
+        let i = Item::ScopeWidth as usize;
+        let known = WIDTHS.iter().position(|&width| width as i16 == columns);
+        if let Some(known) = known.filter(|_| columns != scope.width as i16) {
+            self.0[i] = known as u8;
+            self.apply_item(Item::ScopeWidth, scope);
+        }
+    }
+
     fn apply_item(&self, item: Item, scope: &mut Scope) {
         let value = self.0.get(item as usize).copied().unwrap_or(0);
         match item {
@@ -153,7 +163,7 @@ pub struct SettingsView {
 impl SettingsView {
     pub const fn new() -> Self {
         let list = List { selected: 0, first: 0, place: Glide::new() };
-        Self { list, editing: false, version: "v1.01" }
+        Self { list, editing: false, version: "v5.0" }
     }
 
     pub fn event(

@@ -4,5 +4,9 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[dev-dependencies]
+labor-scope = { path = "../labor-scope", default-features = false }
+
 [dependencies]
 littlefs-rust-core = { path = "../littlefs-rust-core", default-features = false }
+scope-protocol = { path = "../scope-protocol" }

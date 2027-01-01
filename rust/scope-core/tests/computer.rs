@@ -1,0 +1,242 @@
+//! The program for the computer with the program of the Scope, as if they were connected.
+
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    f32::consts::TAU,
+    io::{self, Read, Write},
+    rc::Rc,
+};
+
+use labor_scope::{
+    link::Link,
+    settings::{Setting, parse},
+    timeline::Timeline,
+    trace::{Measured, Setup},
+};
+use scope_core::app::{App, Files};
+
+struct NoFiles;
+
+impl Files for NoFiles {
+    fn read(&mut self, _: &str, _: &mut [u8]) -> bool {
+        false
+    }
+    fn write(&mut self, _: &str, _: &[u8]) -> bool {
+        false
+    }
+    fn format(&mut self) {}
+    fn restart(&mut self) {}
+}
+
+/// The Scope samples all the time, also between two requests.
+struct Scope {
+    app: Box<App>,
+    out: VecDeque<u8>,
+    signal: fn(u32) -> [f32; 3],
+    now: u32,
+    /// Samples per request.
+    speed: u32,
+}
+
+impl Scope {
+    fn new(signal: fn(u32) -> [f32; 3]) -> Self {
+        let mut app = Box::new(App::new());
+        app.stream.use_memory(vec![[0; 3]; 32_768].leak());
+        app.start(&mut NoFiles, 4, 0);
+        // Past the welcome, and then the first screen of the menu.
+        for time in [11, 2600, 2611] {
+            app.frame(&mut NoFiles, time);
+        }
+        app.event(Some(scope_core::menu::Event::Click), &mut NoFiles, 2612);
+        app.frame(&mut NoFiles, 2630);
+        assert_eq!(app.overlay.current(), scope_core::menu::Screen::Scope);
+        let mut scope = Self { app, out: VecDeque::new(), signal, now: 0, speed: 35 };
+        scope.run(60_000);
+        scope
+    }
+
+    fn run(&mut self, samples: u32) {
+        for _ in 0..samples {
+            // The ADC's value for so many volts, before any calibration.
+            let adc = |volts: f32| (2048.0 - volts * 1000.0 / 4.8828125).round() as u16;
+            self.app.sample((self.signal)(self.now).map(adc));
+            self.app.update();
+            self.now += 1;
+        }
+    }
+}
+
+/// The cable: the Scope itself stays within reach.
+#[derive(Clone)]
+struct Usb(Rc<RefCell<Scope>>);
+
+impl Usb {
+    fn new(signal: fn(u32) -> [f32; 3]) -> Self {
+        Self(Rc::new(RefCell::new(Scope::new(signal))))
+    }
+    fn link(&self) -> Link<Self> {
+        Link::new(self.clone())
+    }
+}
+
+impl Write for Usb {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut scope = self.0.borrow_mut();
+        scope.app.usb_request(bytes.try_into().unwrap());
+        let part = scope.app.usb_part();
+        scope.out.extend(part.into_iter().flatten());
+        let samples = scope.speed;
+        scope.run(samples);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Read for Usb {
+    fn read(&mut self, to: &mut [u8]) -> io::Result<usize> {
+        let out = &mut self.0.borrow_mut().out;
+        let count = to.len().min(64).min(out.len());
+        out.drain(..count).zip(to).for_each(|(from, to)| *to = from);
+        if count == 0 { Err(io::ErrorKind::TimedOut.into()) } else { Ok(count) }
+    }
+}
+
+fn sines(i: u32) -> [f32; 3] {
+    let t = i as f32 / 48_048.0;
+    [3.0 * (t * 440.0 * TAU).sin(), 1.5, 0.3 * (t * 1000.0 * TAU).sin()]
+}
+
+#[test]
+fn volts_are_right_with_all_settings() {
+    let scope = Usb::new(sines);
+    let mut link = scope.link();
+    for changes in [
+        &[][..],
+        &["time=2"],
+        &["range3=100mV", "offset3=0.5", "range2=4V"],
+        &["width=256", "range1=4V", "offset1=-1", "time=1"],
+        &["width=128", "range=5V", "offset=0"],
+    ] {
+        for change in changes {
+            link.change(&parse(change).unwrap()).unwrap();
+        }
+        // New pictures until all of it has the new settings.
+        let trace = (0..700).map(|_| link.read().unwrap()).last().unwrap();
+        let now = Setup::from(&link.settings().unwrap().unwrap());
+        assert_eq!(trace.setup, Some(now), "{changes:?}");
+        assert!(!trace.torn);
+        // The user said something else, which does not count.
+        let wrong = Setup { time_ms: 77, width: 5, ..Setup::default() };
+        let setup = wrong.fitted(&trace);
+        let [a, b, c] = [0, 1, 2].map(|ch| Measured::new(&trace, ch, &setup));
+        assert!((a.peak_to_peak - 6.0).abs() < 0.05, "{changes:?} {a:?}");
+        assert!((b.min - 1.5).abs() < 0.01 && (b.max - 1.5).abs() < 0.01, "{changes:?} {b:?}");
+        assert!((c.max - 0.3).abs() < 0.01, "{changes:?} {c:?}");
+        if now.time_ms == 1 && now.width > 128 {
+            assert!((a.frequency.unwrap() - 440.0).abs() < 2.0, "{changes:?} {a:?}");
+        }
+    }
+}
+
+/// Each picture is whole, though the Scope makes new ones while it sends.
+#[test]
+fn pictures_are_never_mixed() {
+    // Another level every 20 ms, with all channels alike.
+    let scope = Usb::new(|i| [((i / 960) % 8) as f32 - 3.5; 3]);
+    scope.0.borrow_mut().speed = 100;
+    let mut link = scope.link();
+    link.change(&parse("width=128").unwrap()).unwrap();
+    link.change(&parse("mode=auto").unwrap()).unwrap();
+    let mut different = 0;
+    let mut last = None;
+    for _ in 0..500 {
+        let trace = link.read().unwrap();
+        let setup = trace.setup.unwrap();
+        let [a, b, c] = [0, 1, 2].map(|ch| trace.volts(ch, &setup).collect::<Vec<_>>());
+        assert!(a == b && b == c);
+        different += (last.as_ref() != Some(&trace)) as usize;
+        last = Some(trace);
+    }
+    assert!(different > 50, "{different}");
+}
+
+#[test]
+fn settings_go_both_ways() {
+    use scope_core::menu::Event::{Click, Turn};
+    let scope = Usb::new(sines);
+    {
+        let mut link = scope.link();
+        // Stopped at last, though a new mode starts it.
+        let changes = ["run=stopped", "source=3", "channel=2", "mode=normal", "position=7"];
+        let changes: Vec<_> = changes.iter().flat_map(|c| parse(c).unwrap()).collect();
+        let after = link.change(&changes).unwrap();
+        for (setting, value) in changes {
+            assert_eq!(after.get(setting), value, "{setting:?}");
+        }
+    }
+    // The time by hand.
+    for event in [Click, Turn(-20), Turn(2), Click, Turn(3)] {
+        scope.0.borrow_mut().app.event(Some(event), &mut NoFiles, 9000);
+    }
+    let settings = scope.link().settings().unwrap().unwrap();
+    assert_eq!(settings.get(Setting::Time), 10);
+    assert_eq!(settings.get(Setting::Channel), 1);
+}
+
+#[test]
+fn records_without_gaps() {
+    let scope = Usb::new(sines);
+    let mut link = scope.link();
+    link.change(&parse("range=100mV").unwrap()).unwrap();
+    link.change(&parse("offset=5").unwrap()).unwrap();
+    link.start_recording().unwrap();
+    let mut timeline = Timeline::default();
+    while timeline.len() < 100_000 {
+        timeline.add(&link.samples().unwrap());
+    }
+    link.stop_recording().unwrap();
+    assert!(timeline.gaps.is_empty());
+    let sine = timeline.measure(0, 0..timeline.len()).unwrap();
+    assert!((sine.frequency.unwrap() - 440.0).abs() < 0.05, "{sine:?}");
+    // Range and offset do not change a recording.
+    assert!((sine.peak_to_peak - 6.0).abs() < 0.02, "{sine:?}");
+    // In the whole range: no jump is larger than the sine itself makes.
+    let steps = timeline.frames().windows(2).map(|pair| (pair[1][0] - pair[0][0]).abs());
+    assert!(steps.max().unwrap() < 185);
+}
+
+#[test]
+fn a_slow_computer_knows_what_is_missing() {
+    let scope = Usb::new(|i| [(i % 2000) as f32 * 0.004_882_812_5 - 4.0; 3]);
+    let mut link = scope.link();
+    link.start_recording().unwrap();
+    let mut timeline = Timeline::default();
+    timeline.add(&link.samples().unwrap());
+    let before = timeline.len();
+    // A second without a request, and then the Scope misses some itself.
+    scope.0.borrow_mut().run(48_048);
+    while timeline.len() < 60_000 {
+        timeline.add(&link.samples().unwrap());
+    }
+    assert!(before > 0 && timeline.gaps.len() == 1, "{:?}", timeline.gaps);
+    let lost = timeline.gaps[0].lost.unwrap() as usize;
+    // What comes in while the computer fetches the old ones is missing too.
+    assert!((15_000..26_000).contains(&lost), "{lost}");
+    scope.0.borrow_mut().app.stream.gap();
+    while timeline.len() < 70_000 {
+        timeline.add(&link.samples().unwrap());
+    }
+    assert_eq!(timeline.gaps.len(), 2);
+    assert_eq!(timeline.gaps[1].lost, None);
+    // All others are at their own time: the sawtooth goes up one step per sample.
+    let step = |mv: i16| ((mv as f32 + 4000.0) / 4.8828125).round() as i32;
+    let start = step(timeline.frames()[0][0]);
+    let filled = timeline.gaps[0].at - lost..timeline.gaps[0].at;
+    for (i, frame) in timeline.frames().iter().enumerate().filter(|(i, _)| !filled.contains(i)) {
+        let off = (step(frame[0]) - start - i as i32).rem_euclid(2000);
+        assert!([0, 1, 1999].contains(&off), "sample {i} is {off} away");
+    }
+}
