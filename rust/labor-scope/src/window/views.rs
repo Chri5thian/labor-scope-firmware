@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     settings::{STATES, Screen, Setting},
-    trace::CHANNELS,
+    trace::{CHANNELS, SAMPLE_RATE},
 };
 
 /// The screens of the window, in the order of the Scope's own menu.
@@ -66,8 +66,8 @@ fn off(by: i32) -> String {
 }
 
 /// Small text that explains something.
-fn hint(text: &'static str) -> gpui::Div {
-    div().text_size(px(12.5)).text_color(rgb(FAINT)).child(text)
+fn hint(text: impl Into<gpui::SharedString>) -> gpui::Div {
+    div().text_size(px(12.5)).text_color(rgb(FAINT)).child(text.into())
 }
 
 /// A part of a page, on the panel.
@@ -361,6 +361,8 @@ impl Panel {
         let scale = self.setting(state, "Frequency", Setting::SpectrumFrequency, scale, cx);
         let max = [("1.5", 1500), ("3", 3000), ("6", 6000), ("12", 12_000), ("24", 24_000)];
         let max = self.setting(state, "Up to, in kHz", Setting::SpectrumMax, max, cx);
+        let samples = self.value(state, Setting::SpectrumBlock).max(1);
+        let step = SAMPLE_RATE / samples as f64;
         let block = [("256", 256), ("512", 512), ("1024", 1024), ("2048", 2048), ("4096", 4096)];
         let block = self.setting(state, "Block size", Setting::SpectrumBlock, block, cx);
         let grid = self.setting(state, "Grid", Setting::SpectrumGrid, SWITCH, cx);
@@ -387,10 +389,10 @@ impl Panel {
                     .child(row("Block").child(block.flex_1()))
                     .child(row("Grid").child(grid.flex_1()))
                     .child(
-                        hint(
-                            "A larger block tells frequencies that are close together apart, but \
-                             follows slower. Click in the picture to set the cursor.",
-                        )
+                        hint(format!(
+                            "There is a value every {step:.0} Hz. A larger block has more of them, \
+                             but follows slower. Click in the picture to set the cursor."
+                        ))
                         .pt(px(4.)),
                     ),
             )

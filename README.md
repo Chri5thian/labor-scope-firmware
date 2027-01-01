@@ -66,6 +66,9 @@ Both pictures show the made-up signals of `--demo`.
 Channel 3 has no input of its own: it is the audio output of the Labor, so its height follows the volume
 there.
 
+The Scope takes 48048 samples a second of each channel, so it can show signals up to 24 kHz. A sample has 12 bits:
+4096 steps of about 5 mV, from -10 to +10 V. [More about that](docs/window.md#how-fast-and-how-precise-the-scope-measures).
+
 ### Which firmware can do what
 
 | | Original, and version 1 | Version 2 |

@@ -48,7 +48,7 @@ fn main() -> io::Result<()> {
             // How strong the overtones are, next to the tone itself.
             let overtones = (2..10).filter_map(|n| {
                 let at = hertz * n as f64;
-                spectrum.in_column(at - spectrum.hertz, at + spectrum.hertz, false)
+                spectrum.in_column(at - spectrum.hertz, at + spectrum.hertz, false, false)
             });
             let sum = overtones.map(|volts| volts * volts).sum::<f32>().sqrt();
             print!(", {hertz:.1} Hz with {:.0}% overtones", 100.0 * sum / volts);

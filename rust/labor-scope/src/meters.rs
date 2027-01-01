@@ -18,6 +18,8 @@ use crate::trace::{CHANNELS, SAMPLE_RATE};
 const SPEED: f64 = SAMPLE_RATE / scope_meters::SAMPLE_RATE as f64;
 /// An amplitude below this is noise, and no peak.
 const NOISE: f32 = 0.02;
+/// Volts that decibels can still be of.
+const LEAST: f32 = 1e-6;
 
 /// How much of each frequency there is in one channel.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,15 +57,26 @@ impl Amplitudes {
 impl Amplitudes {
     /// The volts at a frequency, also between two bins.
     pub fn at(&self, hertz: f64) -> Option<f32> {
+        self.between(hertz, false)
+    }
+
+    /// On a straight line from one bin to the next: of volts, or of decibels.
+    fn between(&self, hertz: f64, decibel: bool) -> Option<f32> {
         let at = hertz / self.hertz;
         let first = *self.volts.get(at as usize)?;
-        let next = self.volts.get(at as usize + 1).unwrap_or(&first);
-        Some(first + (next - first) * at.fract() as f32)
+        let next = *self.volts.get(at as usize + 1).unwrap_or(&first);
+        let part = at.fract() as f32;
+        if decibel {
+            let [first, next] = [first, next].map(|volts| volts.max(LEAST));
+            return Some(first * (next / first).powf(part));
+        }
+        Some(first + (next - first) * part)
     }
 
     /// What the Scope shows in one of its columns: the highest in it, or if it is narrow, what there
     /// is at its left edge. Where the frequency is logarithmic it also counts the bins at the edges.
-    pub fn in_column(&self, left: f64, right: f64, log: bool) -> Option<f32> {
+    /// Between two bins it goes straight on the screen, also if that shows decibels.
+    pub fn in_column(&self, left: f64, right: f64, log: bool, decibel: bool) -> Option<f32> {
         let [first, end] = [left, right].map(|hertz| hertz / self.hertz);
         let bins = if !log {
             first.ceil() as usize..end.ceil() as usize
@@ -73,13 +86,13 @@ impl Amplitudes {
             0..0
         };
         let volts = self.volts.get(bins.start..bins.end.min(self.volts.len())).unwrap_or_default();
-        volts.iter().copied().max_by(f32::total_cmp).or_else(|| self.at(left))
+        volts.iter().copied().max_by(f32::total_cmp).or_else(|| self.between(left, decibel))
     }
 }
 
 /// As the Scope's: 20 dB is the top of its screen, and 0 dB is 1 V.
 pub fn decibel(volts: f32) -> f32 {
-    20.0 * volts.max(1e-6).log10()
+    20.0 * volts.max(LEAST).log10()
 }
 
 /// Mean or RMS in volts, with the extremes since the last reset.
@@ -312,9 +325,11 @@ mod tests {
         let amplitudes = Amplitudes { volts: vec![0., 1., 3.], hertz: 100. };
         assert_eq!([100., 150., 200.].map(|at| amplitudes.at(at)), [Some(1.), Some(2.), Some(3.)]);
         assert_eq!((amplitudes.at(250.), amplitudes.at(300.)), (Some(3.), None));
-        assert_eq!(amplitudes.in_column(50., 250., false), Some(3.));
-        assert_eq!(amplitudes.in_column(110., 190., false), Some(1.2));
-        assert_eq!(amplitudes.in_column(900., 950., false), None);
+        assert_eq!(amplitudes.in_column(50., 250., false, false), Some(3.));
+        assert_eq!(amplitudes.in_column(110., 190., false, false), Some(1.2));
+        let half = amplitudes.in_column(150., 190., false, true).unwrap();
+        assert!((decibel(half) - decibel(3.) / 2.).abs() < 1e-4, "{half}");
+        assert_eq!(amplitudes.in_column(900., 950., false, false), None);
 
         // All columns of the Scope itself, up to 24 kHz.
         for (block, log) in [(1024, false), (4096, false), (1024, true), (4096, true)] {
@@ -332,12 +347,23 @@ mod tests {
                 let mut columns = [0; 128];
                 scope.stop();
                 scope.calculate(ch, &mut columns);
+                let mut decibels = [0; 128];
+                scope.decibel = true;
+                scope.calculate(ch, &mut decibels);
+                scope.decibel = false;
                 for (i, volts) in columns.into_iter().enumerate() {
                     let edge = |i: usize| {
                         let part = i as f64 / 128.0;
                         if log { 10.0 * 2400f64.powf(part) } else { part * 24_000.0 }
                     };
-                    let here = meters.amplitudes(ch).in_column(edge(i), edge(i + 1), log).unwrap();
+                    let here = |decibel| {
+                        meters.amplitudes(ch).in_column(edge(i), edge(i + 1), log, decibel).unwrap()
+                    };
+                    // In units of 0.002 dB. The steepest places are a little apart.
+                    let (high, there) = (decibel(here(true)), decibels[i] as f32 * 0.002);
+                    let far = (high.max(-60.0) - there.max(-60.0)).abs();
+                    assert!(far < 1.0, "{block} {log} {ch} {i}: {high} {there} dB");
+                    let here = here(false);
                     let there = volts as f32 / 1000.0;
                     assert!((here - there).abs() < 0.1, "{block} {log} {ch} {i}: {here} {there}");
                 }

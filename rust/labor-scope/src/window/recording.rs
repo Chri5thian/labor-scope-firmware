@@ -333,13 +333,16 @@ impl Lanes {
         let at = |x: f32, mv: i16| point(plot.left() + px(x), y_of(mv as f64 / 1e3));
         window.with_content_mask(Some(ContentMask { bounds: plot }), |window| {
             if per_pixel < 1. {
-                let points = wave.columns.iter().map(|&(x, mv, _)| at(x, mv));
-                let points: Vec<_> = points.map(|p| (p.x, p.y)).collect();
-                line(window, &points, 1.5, ink);
+                // Each sample is a step, as nothing is known in between.
+                let half = (0.5 / per_pixel) as f32;
+                let samples = wave.columns.iter();
+                let steps = samples.flat_map(|&(x, mv, _)| [at(x - half, mv), at(x + half, mv)]);
+                let steps: Vec<_> = steps.map(|p| (p.x, p.y)).collect();
+                line(window, &steps, 1.5, ink);
                 // The samples themselves, once there is room for them.
                 if per_pixel < 1. / 8. {
-                    for &(x, y) in &points {
-                        let dot = Bounds::centered_at(point(x, y), size(px(5.), px(5.)));
+                    for &(x, mv, _) in &wave.columns {
+                        let dot = Bounds::centered_at(at(x, mv), size(px(5.), px(5.)));
                         window.paint_quad(fill(dot, ink).corner_radii(px(2.5)));
                     }
                 }

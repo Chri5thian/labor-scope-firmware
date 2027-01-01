@@ -255,3 +255,30 @@ fn periods_per_column(values: &[f64]) -> Option<f64> {
     let enough = periods.len() > 1 && periods.len() * 2 > count;
     enough.then(|| periods.len() as f64 / periods.iter().sum::<f64>())
 }
+
+/// The columns as the Scope draws them: upright bars, each made longer until it touches the one before
+/// it, so that steep signals have no gaps.
+pub(crate) fn joined(
+    columns: impl Iterator<Item = (f32, f32)>,
+) -> impl Iterator<Item = (f32, f32)> {
+    columns.scan(None, |last, (low, high)| {
+        let (last_low, last_high) = last.unwrap_or((low, high));
+        *last = Some((low.min(last_high), high.max(last_low)));
+        *last
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_touch_as_on_the_scope() {
+        let joined = |columns: &[(f32, f32)]| joined(columns.iter().copied()).collect::<Vec<_>>();
+        assert_eq!(
+            joined(&[(0., 0.), (5., 6.), (1., 2.), (1., 2.)]),
+            [(0., 0.), (0., 6.), (1., 2.), (1., 2.)]
+        );
+        assert_eq!(joined(&[(3., 4.), (0., 1.)]), [(3., 4.), (0., 3.)]);
+    }
+}

@@ -7,7 +7,7 @@ use super::{
     parts::{color, line, trail, write},
     range_text,
 };
-use crate::trace::{CHANNELS, RANGES, Setup, Trace};
+use crate::trace::{CHANNELS, RANGES, SAMPLE_RATE, Setup, Trace, joined};
 
 /// Columns between two lines, as on the Scope: the Time setting.
 const LINE: usize = 48;
@@ -33,16 +33,6 @@ pub struct Screen {
 
 pub fn paint(screen: Screen) -> impl IntoElement {
     canvas(|_, _, _| (), move |bounds, (), window, cx| screen.paint(bounds, window, cx)).size_full()
-}
-
-/// The columns as the Scope draws them: upright bars, each made longer until it touches the one before
-/// it, so that steep signals have no gaps.
-fn joined(columns: impl Iterator<Item = (f32, f32)>) -> impl Iterator<Item = (f32, f32)> {
-    columns.scan(None, |last, (low, high)| {
-        let (last_low, last_high) = last.unwrap_or((low, high));
-        *last = Some((low.min(last_high), high.max(last_low)));
-        *last
-    })
 }
 
 impl Screen {
@@ -128,7 +118,11 @@ impl Screen {
             write(window, cx, text, at, 0., 12., channel_color(channel));
         }
         let at = point(area.right() - px(12.), area.bottom() - px(24.));
-        write(window, cx, format!("{} ms/div", self.setup.time_ms), at, 1., 12., color(FAINT));
+        let time = self.setup.time_ms;
+        // A column has as many samples as Time has milliseconds.
+        let text =
+            format!("12 bits, {SAMPLE_RATE:.0} samples/s, {time} per column   {time} ms/div");
+        write(window, cx, text, at, 1., 12., color(FAINT));
     }
 
     /// A small mark at the edge for the level, and one at the top for the moment.
@@ -149,20 +143,5 @@ impl Screen {
             trail(window, level.into_iter().chain([level[0]]), 1.5, ink);
             line(window, &[(area.left() + px(7.), y), (area.right(), y)], 1., ink.opacity(0.28));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn columns_touch_as_on_the_scope() {
-        let joined = |columns: &[(f32, f32)]| joined(columns.iter().copied()).collect::<Vec<_>>();
-        assert_eq!(
-            joined(&[(0., 0.), (5., 6.), (1., 2.), (1., 2.)]),
-            [(0., 0.), (0., 6.), (1., 2.), (1., 2.)]
-        );
-        assert_eq!(joined(&[(3., 4.), (0., 1.)]), [(3., 4.), (0., 3.)]);
     }
 }

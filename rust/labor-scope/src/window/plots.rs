@@ -160,7 +160,14 @@ impl Scales {
     /// What the Scope shows in a column.
     pub fn in_column(&self, amplitudes: &Amplitudes, column: u8) -> Option<f32> {
         let edge = |column: f32| self.hertz(column / COLUMNS as f32) as f64;
-        amplitudes.in_column(edge(column as f32), edge(column as f32 + 1.), self.log)
+        let (left, right) = (edge(column as f32), edge(column as f32 + 1.));
+        amplitudes.in_column(left, right, self.log, self.decibel)
+    }
+
+    /// The same for a column of `width` ones, from 0. These are narrow, and none of the bins is missing.
+    fn in_pixel(&self, amplitudes: &Amplitudes, pixel: f32, width: f32) -> Option<f32> {
+        let edge = |pixel: f32| self.hertz(pixel / width) as f64;
+        amplitudes.in_column(edge(pixel), edge(pixel + 1.), false, self.decibel)
     }
 
     /// From 0 at the bottom to 1 at the top.
@@ -223,23 +230,13 @@ pub struct Spectrum {
 }
 
 impl Spectrum {
-    /// The curve of a channel, with the highest of those that come at the same pixel.
+    /// The curve of a channel, drawn as the Scope does, but with a column for each pixel.
     fn curve(&self, channel: usize, plot: Bounds<Pixels>) -> Vec<(Pixels, Pixels)> {
-        let amplitudes = &self.readings.amplitudes[channel];
-        let mut points: Vec<(f32, f32)> = Vec::new();
-        for (i, &volts) in amplitudes.volts.iter().enumerate() {
-            let across = self.scales.across(i as f32 * amplitudes.hertz as f32);
-            let x = (across * (plot.size.width / px(1.))).round();
-            match points.last_mut() {
-                Some((last, most)) if *last == x => *most = most.max(volts),
-                _ => points.push((x, volts)),
-            }
-            if across > 1. {
-                break;
-            }
-        }
+        let (amplitudes, width) = (&self.readings.amplitudes[channel], plot.size.width / px(1.));
         let y = |volts| plot.bottom() - plot.size.height * self.scales.up(volts);
-        points.into_iter().map(|(x, volts)| (plot.left() + px(x), y(volts))).collect()
+        let columns = (0..=width as usize).map(|x| x as f32);
+        let volts = columns.map(|x| Some((x, self.scales.in_pixel(amplitudes, x, width)?)));
+        volts.map_while(|at| at.map(|(x, volts)| (plot.left() + px(x), y(volts)))).collect()
     }
 
     fn paint(&self, area: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
@@ -310,7 +307,8 @@ impl Spectrum {
             self.cursor.is_none_or(|column| (at - self.scales.place(column)).abs() > 0.01)
         };
         if let Some((mouse, across)) = across.filter(|(_, across)| apart(*across)) {
-            let level = amplitudes.at(self.scales.hertz(across) as f64);
+            let width = wide / px(1.);
+            let level = self.scales.in_pixel(amplitudes, (across * width).floor(), width);
             self.mark(across, level, color(FAINT), mouse.y - top - px(28.), plot, window, cx);
         }
     }
@@ -431,6 +429,22 @@ mod tests {
         assert_eq!(across(LINEAR), ["0 Hz", "1.5 kHz", "3 kHz", "4.5 kHz", "6 kHz"]);
         assert_eq!(across(LOG), ["10 Hz", "100 Hz", "1 kHz", "10 kHz"]);
         assert!(LOG.frequencies().iter().all(|(at, _)| (0. ..=1.).contains(at)));
+    }
+
+    #[test]
+    fn the_curve_misses_no_bin() {
+        let mut volts = vec![0.001; 512];
+        volts[300] = 5.;
+        let amplitudes = Amplitudes { volts, hertz: 46.9 };
+        for scales in [Scales { max: 24_000., ..LINEAR }, Scales { max: 24_000., ..LOG }] {
+            for width in [200., 800.5, 3000.] {
+                let all = (0..=width as usize)
+                    .map(|x| scales.in_pixel(&amplitudes, x as f32, width).unwrap());
+                let most = all.fold(0., f32::max);
+                // Between two columns at worst, when a pixel is narrower than a bin.
+                assert!(most > 4., "{scales:?} {width} {most}");
+            }
+        }
     }
 
     #[test]

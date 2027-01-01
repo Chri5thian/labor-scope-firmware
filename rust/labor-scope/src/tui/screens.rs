@@ -184,24 +184,17 @@ pub fn lissajous(frame: &mut Frame, area: Rect, settings: &Settings, meters: Opt
 /// Between two grid lines, see [`Meters::lissajous`].
 const LINE: f64 = 5.0;
 
-/// The highest amplitude around each of `count` places from the left to the right.
-fn outline(amplitudes: &Amplitudes, count: usize, hertz_at: impl Fn(f64) -> f64) -> Vec<f32> {
-    let volts = &amplitudes.volts;
-    let Some(last) = volts.len().checked_sub(1) else { return Vec::new() };
-    let bin = |x: f64| (hertz_at(x) / amplitudes.hertz).clamp(0.0, last as f64);
-    let step = 1.0 / (count.max(2) - 1) as f64;
-    let highest = |i: usize| {
-        let x = i as f64 * step;
-        let (from, to) = (bin(x - step / 2.0).ceil() as usize, bin(x + step / 2.0) as usize);
-        if from <= to {
-            return volts[from..=to].iter().copied().fold(0.0, f32::max);
-        }
-        // Between two bins.
-        let at = bin(x);
-        let (low, part) = (at as usize, at.fract() as f32);
-        volts[low] * (1.0 - part) + volts[(low + 1).min(last)] * part
-    };
-    (0..count).map(highest).collect()
+/// The amplitude in each of `count` columns from the left to the right, as the Scope draws them. None of
+/// the bins is missing.
+fn outline(
+    amplitudes: &Amplitudes,
+    count: usize,
+    decibel: bool,
+    hertz_at: impl Fn(f64) -> f64,
+) -> Vec<f32> {
+    let edge = |i: usize| hertz_at(i as f64 / (count.max(2) - 1) as f64);
+    let column = |i| amplitudes.in_column(edge(i), edge(i + 1), false, decibel);
+    (0..count).map_while(column).collect()
 }
 
 fn frequency(hertz: f64) -> String {
@@ -271,7 +264,9 @@ pub fn spectrum(
     let dots = [plot.width as usize * 2, plot.height as usize * 4];
     let last = (dots[0].max(2) - 1) as f64;
     let outline = |ch: usize| {
-        meters.map_or(Vec::new(), |meters| outline(meters.amplitudes(ch), dots[0], hertz_at))
+        meters.map_or(Vec::new(), |meters| {
+            outline(meters.amplitudes(ch), dots[0], in_decibel, hertz_at)
+        })
     };
     let canvas = Canvas::default()
         .marker(Marker::Braille)
@@ -347,7 +342,7 @@ pub fn spectrum(
         let at_cursor = cursor.zip(meters).map(|(x, meters)| {
             // The edges of the column of the Scope that it is in.
             let [left, right] = [0.0, 1.0].map(|i| hertz_at(((x * 128.0).floor() + i) / 128.0));
-            volts(meters.amplitudes(ch).in_column(left, right, log), false, 2)
+            volts(meters.amplitudes(ch).in_column(left, right, log, in_decibel), false, 2)
         });
         let line = cells(
             &(ch + 1).to_string(),

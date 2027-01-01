@@ -35,7 +35,7 @@ use crate::{
     record::Tape,
     settings::{self, STATES, Screen, Setting, Settings},
     timeline::Timeline,
-    trace::{CHANNELS, COLUMNS, Measured, RANGES, SAMPLE_RATE, Setup, Trace, WIDTHS},
+    trace::{CHANNELS, COLUMNS, Measured, RANGES, SAMPLE_RATE, Setup, Trace, WIDTHS, joined},
 };
 
 const BACK: Color = Color::from_u32(0x12161b);
@@ -1236,13 +1236,19 @@ fn draw_lanes(
                 let grid: Vec<_> = across.chain(down).collect();
                 ctx.draw(&Points { coords: &grid, color: GRID });
                 ctx.layer();
-                // Through both ends of each column, so that dense signals show as a band.
-                let ends = columns.iter().enumerate().flat_map(|(i, &(low, high))| {
-                    let x = (i as f64 + 0.5) * setup.seconds_per_column();
-                    [low, high].map(|v| (x, (v as f64).clamp(bottom, top)))
-                });
-                for ((x1, y1), (x2, y2)) in ends.clone().zip(ends.skip(1)) {
-                    ctx.draw(&Stroke::new(x1, y1, x2, y2, COLORS[ch]));
+                // A bar at each dot, from the lowest to the highest of its columns.
+                let columns: Vec<_> = joined(columns.iter().copied()).collect();
+                let first = |x: usize| x * setup.width / dots.0.max(1);
+                for x in 0..dots.0 {
+                    let part = first(x)..first(x + 1).max(first(x) + 1).min(columns.len());
+                    let Some(part) = columns.get(part).filter(|part| !part.is_empty()) else {
+                        break;
+                    };
+                    let low = part.iter().map(|column| column.0).fold(f32::MAX, f32::min);
+                    let high = part.iter().map(|column| column.1).fold(f32::MIN, f32::max);
+                    let [low, high] = [low, high].map(|volts| (volts as f64).clamp(bottom, top));
+                    let x = spot(x, dots.0, 0.0, length);
+                    ctx.draw(&Stroke::new(x, low, x, high, COLORS[ch]));
                 }
             });
         frame.render_widget(canvas, plot);

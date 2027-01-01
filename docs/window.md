@@ -49,6 +49,39 @@ A few things to know:
 - Calibrating and the factory reset are only on the Scope itself: hold its knob for the menu, and choose
   Settings.
 
+## How fast and how precise the Scope measures
+
+The Scope measures each channel 48048 times a second. That is always so, whatever Time is set to: one sample
+every 21 microseconds. The three channels take turns, so they are about 7 microseconds apart.
+
+Each sample has 12 bits. That gives 4096 steps for the whole input, from about -10 to +10 V, so one step is about
+5 mV (4.9 mV, measured on a real Scope). A few things about that:
+
+- **Range does not make the steps smaller.** The Scope always measures all of -10 to +10 V, and Range only
+  enlarges the picture. At 100 mV per square you can see the separate steps.
+- A mean over many samples can be finer than one step. That is why the voltmeter shows millivolts. How right
+  those are depends on the calibration.
+- The Scope sends and keeps the samples as whole millivolts, in 16 bits. A `.wav` file has 32 bits for each. Neither
+  adds precision: the 12 bits of the Scope decide.
+
+Nothing is made up between the samples in a recording. Each screen shows them in its own way:
+
+| Where | What you see |
+|---|---|
+| Scope | Each column has as many samples as Time has milliseconds: 1 at 1 ms, and 2000 at 2000 ms. It shows the lowest and the highest of them, so short peaks stay visible. The corner of the picture says how many there are |
+| Lissajous | Every sample, up to 250 ms. With a longer time each point is the average of a few |
+| Spectrum | A value every 48048 / Block Hz: every 188 Hz at 256, 47 Hz at 1024 and 12 Hz at 4096. Between those goes a line, as on the Scope. For more detail at low frequencies choose a larger Block |
+| Recording | Every sample (version 2). Zoomed in, each sample is a step with a dot |
+
+What that means for your signal:
+
+- Up to about 5 kHz a wave has 10 samples or more, and you can see its shape well. Above that it gets
+  coarse: at 12 kHz there are only 4.
+- Above 24 kHz the Scope cannot show a signal. It can then show up as a lower frequency that is not there.
+
+One thing the Scope does itself: it moves a picture that waited for the trigger by less than a column, so that it
+stands still.
+
 ## Knobs and switches
 
 - **Turn a knob** by dragging it up or down, or with the wheel. With the keyboard: Tab goes to the knob, the
