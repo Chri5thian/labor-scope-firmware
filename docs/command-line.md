@@ -29,11 +29,14 @@ If you do not have the program yet: [install it](install.md). If the terminal do
 | `window`, or no command | opens [the window](window.md) | yes | yes |
 | `watch` | opens [the terminal view](terminal.md) | yes | yes |
 | `mcp` | runs the [MCP server](mcp.md) | yes | yes |
+| `man` | shows the whole manual | yes | yes |
 
 An early version 2, which calls itself v5.0, has the commands of the original, `record` with every sample, and
 `settings` and `set` for the scope screen only.
 
-`labor-scope --help` shows them all, and `labor-scope record --help` tells about one of them.
+`labor-scope --help` shows them all, and `labor-scope record --help` tells about one of them. `labor-scope man` has
+all of that in one text, such as for `labor-scope man > manual.txt`. After an installation with a Linux package
+`man labor-scope` shows it too.
 
 ## Options for every command
 

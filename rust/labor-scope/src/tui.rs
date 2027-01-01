@@ -38,15 +38,21 @@ use crate::{
     trace::{CHANNELS, COLUMNS, Measured, RANGES, SAMPLE_RATE, Setup, Trace, WIDTHS, joined},
 };
 
-const BACK: Color = Color::from_u32(0x12161b);
+// As in the window.
+const BACK: Color = Color::from_u32(0x14181c);
+/// Behind the signals.
+const INK: Color = Color::from_u32(0x0a0c0f);
 const PANEL: Color = Color::from_u32(0x1b2127);
 const CHOSEN: Color = Color::from_u32(0x343e47);
-const GRID: Color = Color::from_u32(0x38424c);
+const GRID: Color = Color::from_u32(0x2f3942);
 const TEXT: Color = Color::from_u32(0xe9ecec);
 const FAINT: Color = Color::from_u32(0x9aa5ad);
 const ORANGE: Color = Color::from_u32(0xff9d2e);
 const RED: Color = Color::from_u32(0xff5a48);
 const COLORS: [Color; CHANNELS] = [Color::from_u32(0xffffff), ORANGE, RED];
+
+/// The names on the Scope's inputs.
+const INPUTS: [&str; CHANNELS] = ["CH 1", "CH 2", "CH 3"];
 
 /// The screens in the order of their tabs, which is that of the Scope's menu.
 const TABS: [(Screen, &str); 7] = [
@@ -85,15 +91,15 @@ fn groups(screen: Screen) -> Groups {
                 ],
             ),
             (
-                "Channel 1",
+                "CH 1",
                 &[Setting::LissajousRange(0), Setting::LissajousOffset(0), Setting::Coupling(0)],
             ),
             (
-                "Channel 2",
+                "CH 2",
                 &[Setting::LissajousRange(1), Setting::LissajousOffset(1), Setting::Coupling(1)],
             ),
             (
-                "Channel 3",
+                "CH 3",
                 &[Setting::LissajousRange(2), Setting::LissajousOffset(2), Setting::Coupling(2)],
             ),
         ],
@@ -114,16 +120,10 @@ fn groups(screen: Screen) -> Groups {
         ],
         Screen::Voltmeter => &[("Voltmeter", &[Setting::VoltmeterChannel, Setting::VoltmeterMode])],
         Screen::Tuner => &[("Tuner", &[Setting::TunerChannel]), COUPLING],
-        Screen::Settings => &[(
-            "Settings",
-            &[
-                Setting::Brightness,
-                Setting::Dim,
-                Setting::ScreenSaver,
-                Setting::FineTime,
-                Setting::NoTrigger,
-            ],
-        )],
+        Screen::Settings => &[
+            ("Display of the Scope", &[Setting::Brightness, Setting::Dim, Setting::ScreenSaver]),
+            ("Scope screen", &[Setting::FineTime, Setting::NoTrigger]),
+        ],
         Screen::State => &[],
         _ => &[
             ("Scope", &[Setting::Run, Setting::Time, Setting::Width]),
@@ -131,9 +131,9 @@ fn groups(screen: Screen) -> Groups {
                 "Trigger",
                 &[Setting::Mode, Setting::Edge, Setting::Level, Setting::Source, Setting::Position],
             ),
-            ("Channel 1", &[Setting::Range(0), Setting::Offset(0), Setting::Coupling(0)]),
-            ("Channel 2", &[Setting::Range(1), Setting::Offset(1), Setting::Coupling(1)]),
-            ("Channel 3", &[Setting::Range(2), Setting::Offset(2), Setting::Coupling(2)]),
+            ("CH 1", &[Setting::Range(0), Setting::Offset(0), Setting::Coupling(0)]),
+            ("CH 2", &[Setting::Range(1), Setting::Offset(1), Setting::Coupling(1)]),
+            ("CH 3", &[Setting::Range(2), Setting::Offset(2), Setting::Coupling(2)]),
             (
                 "Screen",
                 &[
@@ -158,13 +158,80 @@ fn run_of(screen: Screen) -> Option<Setting> {
     }
 }
 
-/// The name without its screen, as the tab has that already.
-fn short_name(setting: Setting) -> String {
-    let name = settings::name(setting);
-    let short = TABS.iter().find_map(|(_, screen)| {
-        name.strip_prefix(&screen.to_ascii_lowercase()).and_then(|rest| rest.strip_prefix('-'))
-    });
-    short.map(str::to_owned).unwrap_or(name)
+/// The name for people, without its screen and channel, as those are above it.
+fn label(setting: Setting) -> &'static str {
+    use Setting::*;
+    match setting {
+        Run | LissajousRun | SpectrumRun => "Scope",
+        Time | LissajousTime => "Time",
+        Width => "Width",
+        Mode => "Mode",
+        Edge => "Edge",
+        Level => "Level",
+        Source => "Source",
+        Position => "Position",
+        Range(_) | LissajousRange(_) => "Range",
+        Offset(_) | LissajousOffset(_) => "Offset",
+        Coupling(_) => "Coupling",
+        Channel | SpectrumChannel | VoltmeterChannel | TunerChannel => "Channel",
+        Show => "Shows",
+        Scroll => "Scroll",
+        Grid | LissajousGrid | SpectrumGrid => "Grid",
+        Measure => "Measures",
+        LissajousAxes => "Axes",
+        LissajousDraw => "Draw",
+        LissajousChannel => "Knob",
+        SpectrumBlock => "Block",
+        SpectrumCursor => "Cursor",
+        SpectrumScale => "Unit",
+        SpectrumTop => "Top",
+        SpectrumFrequency => "Scale",
+        SpectrumMax => "Max",
+        VoltmeterMode => "Value",
+        Brightness => "Brightness",
+        Dim => "Dim after",
+        ScreenSaver => "Screen saver",
+        FineTime => "Fine time",
+        NoTrigger => "Trigger off at",
+        // The tabs have it.
+        _ => "Screen",
+    }
+}
+
+/// The channel that a setting is of, if that has one of its own.
+fn channel_of(setting: Setting) -> Option<usize> {
+    use Setting::*;
+    match setting {
+        Range(ch) | Offset(ch) | Coupling(ch) | LissajousRange(ch) | LissajousOffset(ch) => {
+            Some(ch as usize)
+        }
+        _ => None,
+    }
+}
+
+/// The value for people.
+fn value(settings: &Settings, setting: Setting) -> String {
+    let (value, text) = (settings.get(setting), settings::text(setting, settings.get(setting)));
+    match setting {
+        Setting::Width => return format!("x{}", value / 128),
+        Setting::Position => {
+            let width = settings.get(Setting::Width).max(1) as f32;
+            return format!("{:.0}%", value as f32 * 100.0 / width);
+        }
+        Setting::SpectrumMax => return format!("{} kHz", value as f32 / 1000.0),
+        Setting::SpectrumScale => return if value == 0 { "Volts" } else { "dB" }.into(),
+        Setting::Coupling(_) => return text.to_uppercase(),
+        Setting::VoltmeterMode if value != 0 => return "RMS".into(),
+        _ => {}
+    }
+    match text.find(|c: char| c.is_ascii_alphabetic()) {
+        Some(0) => text[..1].to_uppercase() + &text[1..],
+        Some(unit) => {
+            let (number, unit) = text.split_at(unit);
+            format!("{number} {}", if unit == "m" { "min" } else { unit })
+        }
+        None => text,
+    }
 }
 
 const TIMES: [i16; 11] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
@@ -299,7 +366,7 @@ impl State {
         let picture = Duration::from_secs_f64(setup.width as f64 * setup.seconds_per_column());
         let late = self.changed.elapsed() > picture * 2 + RETRY * 3;
         self.lost.as_deref().or_else(|| {
-            (late && self.screen == Screen::Scope && self.running() && self.recording.is_none()).then_some(
+            (late && !self.watches() && self.running() && self.recording.is_none()).then_some(
                 "No new picture. Is the Scope screen open on the Labor Scope, is it running, and \
                  does the signal reach the level of the trigger?",
             )
@@ -753,13 +820,11 @@ impl View {
         Press::Nothing
     }
 
-    /// The states are in rows of four.
     fn press_state(&mut self, key: KeyEvent, settings: &Settings) -> Press {
         let (slot, count) = (&mut self.chosen[tab(Screen::State)], STATES as usize);
         match key.code {
-            KeyCode::Left => *slot = (*slot + count - 1) % count,
-            KeyCode::Right => *slot = (*slot + 1) % count,
-            KeyCode::Up | KeyCode::Down => *slot = (*slot + count / 2) % count,
+            KeyCode::Up => *slot = (*slot + count - 1) % count,
+            KeyCode::Down => *slot = (*slot + 1) % count,
             KeyCode::Char(number @ '1'..='8') => *slot = number as usize - '1' as usize,
             KeyCode::Enter | KeyCode::Char('l' | 'L') => {
                 return Press::Send(Order::Load(*slot as u8));
@@ -923,24 +988,26 @@ fn draw(frame: &mut Frame, state: &State, view: &View) {
     draw_tabs(frame, tabs, screen);
     draw_keys(frame, foot, state, view);
 
-    // The list of the settings screen is its panel.
-    let has_panel = !matches!(screen, Screen::State | Screen::Settings);
-    let with_panel = area.width >= PANEL_FROM && state.settings.is_some() && has_panel;
+    let with_panel = area.width >= PANEL_FROM && state.settings.is_some();
+    // These two are nothing but their panel.
+    let only_panel = !with_panel && matches!(screen, Screen::State | Screen::Settings);
     let [left, right] = Layout::horizontal([
         Constraint::Fill(1),
-        Constraint::Length(if with_panel { 30 } else { 0 }),
+        Constraint::Length(match (with_panel, only_panel) {
+            (true, _) => 30,
+            (_, true) => middle.width,
+            _ => 0,
+        }),
     ])
     .areas(middle);
-    if let Some(settings) = &state.settings {
-        draw_panel(frame, right, settings, screen, view);
-    }
-
-    let signals = (screen == Screen::Scope).then(|| Signals::new(state, view)).flatten();
+    let signals = (!state.watches()).then(|| Signals::new(state, view)).flatten();
     let setup = signals.as_ref().map_or(view.setup, |signals| signals.setup);
     let trouble = state.trouble(&setup);
-    let status = status(state, view, &setup, with_panel || !has_panel);
+    let status = status(state, view, &setup, with_panel || only_panel);
+    // Without a picture the lines go below the panel.
+    let left = if only_panel { middle } else { left };
     let room = left.width.saturating_sub(2);
-    let has_table = matches!(screen, Screen::Scope | Screen::Spectrum | Screen::Tuner);
+    let has_table = !matches!(screen, Screen::Lissajous | Screen::Voltmeter);
     let table = if has_table && area.height >= TABLE_FROM { 1 + CHANNELS as u16 } else { 0 };
     // The large digits need every row.
     let empty = screen == Screen::Voltmeter && status.width() == 0;
@@ -958,7 +1025,14 @@ fn draw(frame: &mut Frame, state: &State, view: &View) {
         frame.render_widget(wrapped(line), banner.inner(Margin::new(1, 0)));
     }
     frame.render_widget(wrapped(status), below.inner(Margin::new(1, 0)));
-    let (Some(settings), true) = (complete, screen != Screen::Scope) else {
+    if let Some(settings) = &state.settings {
+        let area = if only_panel { body.union(table) } else { right };
+        draw_panel(frame, area, settings, screen, view);
+        if only_panel {
+            return;
+        }
+    }
+    let (Some(settings), true) = (complete, state.watches()) else {
         draw_lanes(frame, body, signals.as_ref(), state.settings.as_ref(), view);
         draw_table(frame, table, signals.as_ref(), view);
         return;
@@ -968,9 +1042,7 @@ fn draw(frame: &mut Frame, state: &State, view: &View) {
         Screen::Lissajous => screens::lissajous(frame, body, settings, meters),
         Screen::Spectrum => screens::spectrum(frame, body, table, settings, meters, view.shown),
         Screen::Voltmeter => screens::voltmeter(frame, body, settings, meters, view.shown),
-        Screen::Tuner => screens::tuner(frame, body, table, settings, meters),
-        Screen::State => screens::states(frame, body, settings, view.chosen[tab(screen)]),
-        _ => screens::settings(frame, body, settings, view.setting(screen)),
+        _ => screens::tuner(frame, body, table, settings, meters),
     }
 }
 
@@ -1054,9 +1126,16 @@ fn status<'a>(state: &'a State, view: &View, setup: &Setup, with_panel: bool) ->
         Some(_) if with_panel => Line::default(),
         // Without the panel the chosen setting is here.
         Some(settings) => view.setting(state.screen).map_or_else(Line::default, |setting| {
-            let value = settings::text(setting, settings.get(setting));
-            let name = short_name(setting);
-            Line::from(vec![name.fg(FAINT), "  ‹ ".fg(ORANGE), value.fg(TEXT), " ›".fg(ORANGE)])
+            let value = value(settings, setting);
+            let channel =
+                channel_of(setting).map_or(String::new(), |ch| format!("{} ", INPUTS[ch]));
+            Line::from(vec![
+                channel.fg(FAINT),
+                label(setting).fg(FAINT),
+                "  ‹ ".fg(ORANGE),
+                value.fg(TEXT),
+                " ›".fg(ORANGE),
+            ])
         }),
         None if state.trace.is_some() => {
             let Setup { time_ms, width, .. } = setup;
@@ -1082,9 +1161,9 @@ fn draw_keys(frame: &mut Frame, area: Rect, state: &State, view: &View) {
         keys.push(("space", space));
     }
     match state.screen {
-        Screen::Scope | Screen::Spectrum | Screen::Voltmeter => keys.push(("1-3", "lanes")),
+        Screen::Scope | Screen::Spectrum | Screen::Voltmeter => keys.push(("1-3", "channels")),
         Screen::Tuner => keys.push(("1-3", "channel")),
-        Screen::State => keys.extend([("↑↓←→", "choose"), ("enter", "load"), ("s", "save")]),
+        Screen::State => keys.extend([("↑↓", "choose"), ("enter", "load"), ("s", "save")]),
         _ => {}
     }
     if state.screen == Screen::Voltmeter {
@@ -1116,24 +1195,30 @@ fn draw_keys(frame: &mut Frame, area: Rect, state: &State, view: &View) {
 fn draw_panel(frame: &mut Frame, area: Rect, settings: &Settings, screen: Screen, view: &View) {
     frame.render_widget(Block::new().style(Style::new().bg(PANEL)), area);
     let area = area.inner(Margin::new(1, 0));
+    // The values stay near their names if the panel is all there is.
+    let area = Rect { width: area.width.min(44), ..area };
     let width = area.width as usize;
     let (mut lines, mut at) = (Vec::new(), 0);
+    let title = |title: &str, color| Line::from(format!(" {title}")).fg(color).bold();
     // The blank lines go first when it is small.
     let groups = groups(screen);
     let rows: usize = groups.iter().map(|(_, group)| group.len() + 2).sum();
     let blanks = area.height as usize + 1 >= rows;
-    for (title, group) in groups {
+    for (name, group) in groups {
         if blanks && !lines.is_empty() {
             lines.push(Line::default());
         }
         let color = match group[0] {
-            Setting::Range(ch) | Setting::LissajousRange(ch) => COLORS[ch as usize],
-            _ => TEXT,
+            Setting::Coupling(_) => TEXT,
+            setting => channel_of(setting).map_or(TEXT, |ch| COLORS[ch]),
         };
-        lines.push(Line::from(format!(" {title}")).fg(color).bold());
+        lines.push(title(name, color));
         for &setting in *group {
-            let (name, value) =
-                (short_name(setting), settings::text(setting, settings.get(setting)));
+            let name = match (group[0], setting) {
+                (Setting::Coupling(_), Setting::Coupling(ch)) => INPUTS[ch as usize],
+                _ => label(setting),
+            };
+            let value = value(settings, setting);
             let chosen = Some(setting) == view.setting(screen);
             if chosen {
                 at = lines.len();
@@ -1150,13 +1235,53 @@ fn draw_panel(frame: &mut Frame, area: Rect, settings: &Settings, screen: Screen
             lines.push(if chosen { line.bg(CHOSEN) } else { line });
         }
     }
-    let most = lines.len().saturating_sub(area.height as usize);
-    let hidden = at.saturating_sub(area.height as usize / 2).min(most);
-    frame.render_widget(Paragraph::new(lines).scroll((hidden as u16, 0)), area);
+    let settings::Device { board, version: [major, minor], states } = settings.device;
+    let about = match screen {
+        Screen::State => {
+            lines.push(title("State", TEXT));
+            for slot in 0..STATES as usize {
+                let (dot, word, color) = match states >> slot & 1 {
+                    1 => (ORANGE, "In use", TEXT),
+                    _ => (GRID, "Empty", FAINT),
+                };
+                let line = Line::from(vec![
+                    format!("  {}  ", slot + 1).fg(color),
+                    "● ".fg(dot),
+                    format!("{word:<w$}", w = width.saturating_sub(7)).fg(color),
+                ]);
+                let chosen = slot == view.chosen[tab(screen)];
+                if chosen {
+                    at = lines.len();
+                }
+                lines.push(if chosen { line.bg(CHOSEN) } else { line });
+            }
+            "A state keeps how the screens from Scope to Tuner are set, and which of them was open. \
+             Loading one opens that screen again."
+        }
+        Screen::Settings => {
+            let board = if board == 0 { "?".into() } else { format!("V{board}") };
+            lines.extend([Line::default(), title("This Scope", TEXT)]);
+            for (name, value) in [("Hardware", board), ("Firmware", format!("{major}.{minor}"))] {
+                let gap = width.saturating_sub(name.len() + value.len() + 5);
+                let name = format!("  {name}{:gap$}", "").fg(FAINT);
+                lines.push(Line::from(vec![name, value.fg(TEXT)]));
+            }
+            "Calibrating and the factory reset are only on the Scope itself. Hold its knob for the \
+             menu, and choose Settings."
+        }
+        _ => "",
+    };
+    let count = lines.len() as u16;
+    let most = count.saturating_sub(area.height);
+    let hidden = (at as u16).saturating_sub(area.height / 2).min(most);
+    frame.render_widget(Paragraph::new(lines).scroll((hidden, 0)), area);
+    let below = Rect { y: area.y.saturating_add(count + 1), ..area };
+    let below = below.intersection(area).inner(Margin::new(1, 0));
+    frame.render_widget(Paragraph::new(about).fg(FAINT).wrap(Wrap { trim: true }), below);
 }
 
 /// Room for the volts at the left of a lane.
-const SCALE: u16 = 8;
+const SCALE: u16 = 9;
 
 fn draw_lanes(
     frame: &mut Frame,
@@ -1180,20 +1305,14 @@ fn draw_lanes(
         let [title, plot] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(row);
         let input = setup.inputs[ch];
-        let range = RANGES.iter().position(|range| *range == input.range).unwrap_or(0);
-        let mut words = vec![
-            format!(" {} ", ch + 1).fg(BACK).bg(COLORS[ch]).bold(),
-            format!("  {}", settings::text(Setting::Range(0), range as i16)).fg(TEXT),
-        ];
+        let mut words = vec![name(ch), format!("   {}", per_line(input.range)).fg(COLORS[ch])];
         if let Some(settings) = settings {
-            let coupling = Setting::Coupling(ch as u8);
-            let coupling = settings::text(coupling, settings.get(coupling));
-            words.push(format!("  {coupling}").fg(FAINT));
+            words.push(format!("   {}", value(settings, Setting::Coupling(ch as u8))).fg(FAINT));
         }
         if input.offset != 0.0 {
-            words.push(format!("  offset {}V", input.offset).fg(FAINT));
+            words.push(format!("   offset {} V", input.offset).fg(FAINT));
         }
-        frame.render_widget(Line::from(words).style(Style::new().bg(PANEL)), title);
+        frame.render_widget(Line::from(words), title);
 
         let [scale, plot] =
             Layout::horizontal([Constraint::Length(SCALE), Constraint::Fill(1)]).areas(plot);
@@ -1209,7 +1328,7 @@ fn draw_lanes(
         };
         for (volts, y) in labels {
             let row = Rect { y: scale.y + y, height: 1, ..scale };
-            let label = format!("{}V ", rounded(volts));
+            let label = format!("{} V ", rounded(volts));
             frame.render_widget(Line::from(label).fg(FAINT).right_aligned(), row);
         }
         // A low lane has no room for all lines.
@@ -1217,7 +1336,7 @@ fn draw_lanes(
         let columns = signals.map_or(&[][..], |signals| &signals.columns[ch]);
         let canvas = Canvas::default()
             .marker(Marker::Braille)
-            .background_color(BACK)
+            .background_color(INK)
             .x_bounds([0.0, length])
             .y_bounds([bottom, top])
             .paint(|ctx| {
@@ -1255,6 +1374,16 @@ fn draw_lanes(
     }
 }
 
+/// A channel as it is called on the Scope.
+fn name(channel: usize) -> Span<'static> {
+    format!(" {}", INPUTS[channel]).fg(COLORS[channel]).bold()
+}
+
+/// A range as it is above a signal.
+fn per_line(range: f32) -> String {
+    if range < 1.0 { format!("{} mV/div", range * 1000.0) } else { format!("{range} V/div") }
+}
+
 /// Up to two decimals, without zeros at the end.
 fn rounded(value: f64) -> f64 {
     // Adding zero turns -0 into 0.
@@ -1275,7 +1404,7 @@ fn draw_ruler(frame: &mut Frame, area: Rect, length: f64, step: f64) {
     for i in 0.. {
         let seconds = i as f64 * step;
         let x = SCALE + (seconds / length * plot as f64) as u16;
-        let label = format!("{}{unit}", rounded(seconds * scale));
+        let label = format!("{} {unit}", rounded(seconds * scale));
         if seconds >= length || x + label.len() as u16 > area.width {
             break;
         }
@@ -1285,24 +1414,34 @@ fn draw_ruler(frame: &mut Frame, area: Rect, length: f64, step: f64) {
 }
 
 fn draw_table(frame: &mut Frame, area: Rect, signals: Option<&Signals>, view: &View) {
-    let row = |first: &str, cells: [String; 6]| {
-        let [min, max, mean, peak, rms, frequency] = cells;
-        format!("{first:>3}{min:>9}{max:>9}{mean:>9}{peak:>9}{rms:>9}{frequency:>11}")
+    let cells = |ch: usize| {
+        let Some(signals) = signals else { return std::array::from_fn(|_| "-".into()) };
+        let m = signals.measured[ch];
+        let all = [Some(m.min), Some(m.max), m.mean, Some(m.peak_to_peak), m.rms];
+        let [min, max, mean, peak, rms] = all.map(|v| volts(v, m.clipped, 2));
+        // Without a decimal it fits beside the settings in a terminal of 90 columns.
+        let high = m.frequency.filter(|f| *f >= 1000.0).map(|f| format!("{f:.0} Hz"));
+        [min, max, mean, peak, rms, high.unwrap_or_else(|| hertz(m.frequency))]
     };
-    let head = row("", ["min", "max", "mean", "p-p", "rms", "frequency"].map(String::from));
-    let mut lines = vec![Line::from(head).fg(FAINT)];
-    for (ch, color) in COLORS.into_iter().enumerate() {
-        let cells = signals.map_or_else(
-            || std::array::from_fn(|_| "-".into()),
-            |signals| {
-                let m = signals.measured[ch];
-                let all = [Some(m.min), Some(m.max), m.mean, Some(m.peak_to_peak), m.rms];
-                let [min, max, mean, peak, rms] = all.map(|v| volts(v, m.clipped, 2));
-                [min, max, mean, peak, rms, hertz(m.frequency)]
-            },
-        );
-        let line = Line::from(row(&(ch + 1).to_string(), cells)).fg(color);
-        lines.push(if view.shown[ch] { line } else { line.add_modifier(Modifier::DIM) });
+    let head = ["Vmin", "Vmax", "Vavg", "Vpp", "Vrms", "Freq"].map(String::from);
+    draw_rows(frame, area, head, cells, view.shown);
+}
+
+/// Values of the channels below their names, over the whole width.
+fn draw_rows<const N: usize>(
+    frame: &mut Frame,
+    area: Rect,
+    head: [String; N],
+    cells: impl Fn(usize) -> [String; N],
+    shown: [bool; CHANNELS],
+) {
+    let cell = (area.width as usize).saturating_sub(6) / N;
+    let row =
+        |cells: [String; N]| cells.iter().map(|text| format!("{text:>cell$}")).collect::<String>();
+    let mut lines = vec![Line::from(format!("      {}", row(head))).fg(FAINT)];
+    for (ch, shown) in shown.into_iter().enumerate() {
+        let line = Line::from(vec![name(ch), " ".into(), row(cells(ch)).fg(TEXT)]);
+        lines.push(if shown { line } else { line.add_modifier(Modifier::DIM) });
     }
     frame.render_widget(Paragraph::new(lines), area);
 }
@@ -1425,6 +1564,20 @@ mod tests {
         rows.map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>() + "\n").collect()
     }
 
+    /// The narrowest table: beside the settings in a terminal of 90 columns.
+    #[test]
+    fn values_do_not_touch() {
+        let mut terminal = Terminal::new(TestBackend::new(60, 4)).unwrap();
+        let cells = |_| ["-12.00 V"; 5].into_iter().chain(["24000 Hz"]).map(String::from);
+        let cells = |ch| -> [String; 6] { std::array::from_fn(|i| cells(ch).nth(i).unwrap()) };
+        let draw = |frame: &mut Frame| {
+            draw_rows(frame, frame.area(), [const { String::new() }; 6], cells, [true; CHANNELS]);
+        };
+        terminal.draw(draw).unwrap();
+        let row = format!(" CH 1 {}", " -12.00 V".repeat(5) + " 24000 Hz");
+        assert_eq!(text(terminal.backend().buffer()).lines().nth(1), Some(row.as_str()));
+    }
+
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
@@ -1509,10 +1662,10 @@ mod tests {
         let send = |order| Press::Send(order);
         assert_eq!(press(KeyCode::Char('x'), Screen::State), Press::Nothing);
         assert_eq!(press(KeyCode::Char('l'), Screen::State), send(Order::Load(0)));
-        press(KeyCode::Left, Screen::State);
+        press(KeyCode::Up, Screen::State);
         assert_eq!(press(KeyCode::Enter, Screen::State), send(Order::Load(7)));
         press(KeyCode::Up, Screen::State);
-        assert_eq!(press(KeyCode::Char('s'), Screen::State), send(Order::Save(3)), "it is empty");
+        assert_eq!(press(KeyCode::Char('s'), Screen::State), send(Order::Save(6)), "it is empty");
         press(KeyCode::Char('2'), Screen::State);
         let mut state = known(Screen::State);
         state.settings.as_mut().unwrap().device.states = 0b10;
@@ -1614,11 +1767,11 @@ mod tests {
             let buffer = drawn(width, height, &state, &view);
             let text = text(&buffer);
             assert_eq!(text.contains("Trigger"), panel, "{text}");
-            assert_eq!(text.contains("frequency"), table, "{text}");
+            assert_eq!(text.contains("Freq"), table, "{text}");
             // Without the panel the chosen setting still shows.
-            assert!(text.contains("time") && text.contains("‹ 1ms ›"), "{text}");
+            assert!(text.contains("Time") && text.contains("‹ 1 ms ›"), "{text}");
             assert!(text.contains("Demo signals") && text.contains("q close"), "{text}");
-            assert!(text.contains(" 3   5V  dc") && text.contains("-10V"), "{text}");
+            assert!(text.contains(" CH 3   5 V/div   DC") && text.contains("-10 V"), "{text}");
             // Dark everywhere, also in a light terminal.
             assert!(buffer.content.iter().all(|cell| cell.bg != Color::Reset), "{text}");
         }
@@ -1677,16 +1830,16 @@ mod tests {
         };
         let spectrum = shown(Screen::Spectrum);
         let near = [" 43", " 44"].iter().any(|hertz| spectrum.contains(hertz));
-        assert!(spectrum.contains("peak at") && near, "{spectrum}");
-        assert!(spectrum.contains("10V") && spectrum.contains("20kHz"), "{spectrum}");
+        assert!(spectrum.contains("Peak") && near, "{spectrum}");
+        assert!(spectrum.contains("10 V") && spectrum.contains("20 kHz"), "{spectrum}");
         let tuner = shown(Screen::Tuner);
-        assert!(tuner.contains("A4") && tuner.contains("in tune"), "{tuner}");
+        assert!(tuner.contains("A4") && tuner.contains("In tune"), "{tuner}");
         let voltmeter = shown(Screen::Voltmeter);
-        assert!(voltmeter.contains("max") && voltmeter.contains("-12V"), "{voltmeter}");
+        assert!(voltmeter.contains("Max") && voltmeter.contains("-12 V"), "{voltmeter}");
         let lissajous = shown(Screen::Lissajous);
-        assert!(lissajous.contains("10V") && lissajous.contains("right"), "{lissajous}");
+        assert!(lissajous.contains("10 V") && lissajous.contains("X CH 1"), "{lissajous}");
         let settings = shown(Screen::Settings);
-        assert!(settings.contains("brightness") && settings.contains("V4"), "{settings}");
+        assert!(settings.contains("Brightness") && settings.contains("V4"), "{settings}");
         assert!(settings.contains("2.0"), "{settings}");
         shown(Screen::Scope);
         wait_for(&feed, |state| state.meters.is_none());
@@ -1751,7 +1904,7 @@ mod tests {
             })
         });
         let text = text(&drawn(120, 40, &lock(&feed.state), &View::new(Setup::default())));
-        assert!(text.contains("‹ 5ms ›") && text.contains(" 2   4V  dc"), "{text}");
+        assert!(text.contains("‹ 5 ms ›") && text.contains(" CH 2   4 V/div   DC"), "{text}");
         feed.send(Order::Step(Setting::Run, true));
         wait_for(&feed, |state| !state.running());
     }
@@ -1877,9 +2030,12 @@ mod tests {
         view.setup.inputs[2].offset = 1.5;
         let screen = text(&drawn(120, 30, &lock(&feed.state), &view));
         assert!(screen.contains("original firmware") && screen.contains("20ms"), "{screen}");
-        assert!(screen.contains(" 2   500mV") && screen.contains("offset 1.5V"), "{screen}");
+        assert!(
+            screen.contains(" CH 2   500 mV/div") && screen.contains("offset 1.5 V"),
+            "{screen}"
+        );
         assert!(screen.contains("0.03 V"), "0.257 V at a tenth of the range: {screen}");
-        assert!(!screen.contains("Trigger") && !screen.contains("coupling"), "{screen}");
+        assert!(!screen.contains("Trigger") && !screen.contains("Coupling"), "{screen}");
 
         feed.send(Order::Record);
         wait_for(&feed, |state| state.note.is_some());
@@ -1938,7 +2094,7 @@ mod tests {
         }
         reduce_colors(&mut buffer);
         let colors: Vec<_> = buffer.content.iter().map(|cell| (cell.fg, cell.bg)).collect();
-        assert_eq!(colors, [214, 248, 231].map(|fg| (Color::Indexed(fg), Color::Indexed(233))));
+        assert_eq!(colors, [214, 248, 231].map(|fg| (Color::Indexed(fg), Color::Indexed(234))));
     }
 
     /// Writes the buffers for a script that makes pictures of them.

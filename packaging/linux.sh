@@ -6,6 +6,9 @@
 set -eu
 umask 022
 files=$1 version=$2 deb=$3
+# A version to try out, such as 2.0.0-beta.1, comes before 2.0.0. Debian and Fedora write that with a ~, and Arch
+# without anything.
+tilde=$(echo "$version" | tr - '~') arch=$(echo "$version" | tr -d -)
 here=$(dirname "$0")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -15,6 +18,9 @@ install -Dm755 "$files/labor-scope" "$root/usr/bin/labor-scope"
 install -Dm644 "$here/labor-scope.desktop" "$root/usr/share/applications/labor-scope.desktop"
 install -Dm644 "$here/icon.png" "$root/usr/share/icons/hicolor/512x512/apps/labor-scope.png"
 install -Dm644 "$here/70-labor-scope.rules" "$root/usr/lib/udev/rules.d/70-labor-scope.rules"
+mkdir -p "$root/usr/share/man/man1"
+"$files/labor-scope" man --roff > "$root/usr/share/man/man1/labor-scope.1"
+gzip -9n "$root/usr/share/man/man1/labor-scope.1"
 install -Dm644 "$files/LICENSE" "$root/usr/share/doc/labor-scope/copyright"
 install -Dm644 "$files/LICENSES-OF-LIBRARIES.txt" "$root/usr/share/doc/labor-scope/LICENSES-OF-LIBRARIES.txt"
 
@@ -34,7 +40,7 @@ if [ "$(uname -m)" = x86_64 ]; then
 pkgname = labor-scope
 pkgbase = labor-scope
 xdata = pkgtype=pkg
-pkgver = $version-1
+pkgver = $arch-1
 pkgdesc = $summary
 url = $homepage
 builddate = $(date +%s)
@@ -50,7 +56,7 @@ depend = libxkbcommon-x11
 depend = vulkan-icd-loader
 depend = wayland
 END
-    tar --zstd --owner=0 --group=0 -cf "labor-scope-$version-1-x86_64.pkg.tar.zst" -C "$root" .PKGINFO usr
+    tar --zstd --owner=0 --group=0 -cf "labor-scope-$arch-1-x86_64.pkg.tar.zst" -C "$root" .PKGINFO usr
     rm "$root/.PKGINFO"
 fi
 
@@ -60,7 +66,7 @@ cat > "$work/labor-scope.spec" <<END
 %global debug_package %{nil}
 %global _build_id_links none
 Name: labor-scope
-Version: $version
+Version: $tilde
 Release: 1
 Summary: $summary
 License: MIT
@@ -84,14 +90,16 @@ $reload
 /usr/share/applications/labor-scope.desktop
 /usr/share/doc/labor-scope
 /usr/share/icons/hicolor/512x512/apps/labor-scope.png
+/usr/share/man/man1/labor-scope.1.gz
 END
-rpmbuild -bb --define "_topdir $work/rpm" --define "_rpmdir $PWD" --define "_build_name_fmt %%{NVRA}.rpm" \
+# GitHub changes a ~ in the name of a file.
+rpmbuild -bb --define "_topdir $work/rpm" --define "_rpmdir $PWD" --define "_build_name_fmt %%{NAME}-$version-%%{RELEASE}.%%{ARCH}.rpm" \
     "$work/labor-scope.spec"
 
 mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<END
 Package: labor-scope
-Version: $version
+Version: $tilde
 Architecture: $(dpkg --print-architecture)
 Maintainer: $maintainer
 Homepage: $homepage

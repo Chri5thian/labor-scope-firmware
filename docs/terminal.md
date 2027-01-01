@@ -33,7 +33,7 @@ needs version 2. With the original firmware, and with an early version 2, there 
 
 ## Keys
 
-The bottom line shows the keys of the screen that is open.
+The bottom line shows the keys of the screen that is open. Beside State and Settings, the live picture goes on.
 
 | Key | What it does |
 |---|---|
@@ -49,7 +49,7 @@ On the screen State:
 
 | Key | What it does |
 |---|---|
-| arrows, or 1 to 8 | choose a state |
+| up, down, or 1 to 8 | choose a state |
 | Enter, or L | take the settings from it |
 | S | save the settings in it. If there is something in it, press Y to replace that |
 

@@ -353,38 +353,39 @@ pub fn spectrum(spectrum: Spectrum) -> impl IntoElement {
 }
 
 /// How far the note is off, on an arc from -50 to 50 cents.
-pub fn dial(cents: Option<i32>) -> impl IntoElement {
-    const RADIUS: f32 = 300.;
+pub fn dial(cents: Option<i32>, scale: f32) -> impl IntoElement {
+    let radius = 300. * scale;
     canvas(
         |_, _, _| (),
         move |area, (), window, cx| {
-            let center = point(area.center().x, area.top() + px(RADIUS + 40.));
-            let at = |cents: f32, radius: f32| {
+            let center = point(area.center().x, area.top() + px(radius + 40. * scale));
+            let at = |cents: f32, out: f32| {
+                let radius = radius + out * scale;
                 let (sin, cos) = (cents / 50. * TAU / 8.).sin_cos();
                 point(center.x + px(radius * sin), center.y - px(radius * cos))
             };
-            trail(window, (-50..=50).map(|i| at(i as f32, RADIUS)), 2., color(GROOVE));
+            trail(window, (-50..=50).map(|i| at(i as f32, 0.)), 2. * scale, color(GROOVE));
             for i in (-50..=50).step_by(5) {
                 let long = if i % 50 == 0 { 14. } else { 6. + 3. * (i % 10 == 0) as u8 as f32 };
                 let ink = color(if i % 50 == 0 { PRINT } else { FAINT });
-                let ends = [4., 4. + long].map(|out| at(i as f32, RADIUS + out));
-                trail(window, ends, 1.5, ink);
+                let ends = [4., 4. + long].map(|out| at(i as f32, out));
+                trail(window, ends, 1.5 * scale, ink);
                 if i % 50 == 0 {
                     let text = if i == 0 { "0".into() } else { format!("{i:+}") };
-                    let place = at(i as f32, RADIUS + 31.) - point(px(0.), px(8.));
-                    write(window, cx, text, place, 0.5, 12., color(FAINT));
+                    let place = at(i as f32, 31.) - point(px(0.), px(8. * scale));
+                    write(window, cx, text, place, 0.5, 12. * scale, color(FAINT));
                 }
             }
             if let Some(cents) = cents {
                 let ink = color(tuned(cents));
-                let ends = || [RADIUS - 46., RADIUS - 5.].map(|radius| at(cents as f32, radius));
-                trail(window, ends(), 12., ink.opacity(0.15));
-                trail(window, ends(), 4., ink);
+                let ends = || [-46., -5.].map(|out| at(cents as f32, out));
+                trail(window, ends(), 12. * scale, ink.opacity(0.15));
+                trail(window, ends(), 4. * scale, ink);
             }
         },
     )
-    .w(px(480.))
-    .h(px(134.))
+    .w(px(480. * scale))
+    .h(px(134. * scale))
 }
 
 /// The colour of a note: white is in tune.

@@ -27,7 +27,7 @@ pub fn options() -> TitlebarOptions {
 
 /// Where the title starts: on a Mac after the buttons of the system.
 pub fn before_title(window: &Window) -> f32 {
-    if cfg!(target_os = "macos") && !window.is_fullscreen() { 86. } else { 18. }
+    if cfg!(target_os = "macos") && !window.is_fullscreen() { 86. } else { 16. }
 }
 
 pub fn title_bar() -> Div {

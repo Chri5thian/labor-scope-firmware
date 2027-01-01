@@ -35,8 +35,8 @@ open another one on the Scope, the window goes along.
 | Spectrum | Which frequencies are in the signal. Click in the picture to set the cursor, and read the level there |
 | Voltmeter | Mean and RMS voltage, with the lowest and highest. "Reset min and max" starts those again |
 | Tuner | The note, and how many cents it is too high or too low. Up to 5 cents off counts as in tune |
-| State | The 8 places where the Scope keeps its settings |
-| Settings | Brightness, dimming, screen saver, fine time, trigger off, Scope Width, and the versions of the Scope |
+| State | The 8 places where the Scope keeps its settings, beside the signals |
+| Settings | Brightness, dimming, screen saver, fine time, trigger off, and the versions of the Scope, beside the signals |
 
 A few things to know:
 
@@ -139,8 +139,8 @@ The table measures what is in view, or the part that you selected. That part is 
 | S | save the picture, on the tab Scope, or the part of a recording |
 | Shift+S | save the part of a recording as `.csv` |
 | H | hold the picture, on the tab Scope |
-| O | split or overlay |
-| 1, 2, 3 | show or hide a channel |
+| O | split or overlay, where there is a picture of the signals |
+| 1, 2, 3 | show or hide a channel, on the tabs Scope, Spectrum, State and Settings and in a recording |
 | V | live or the recording |
 | +, -, left, right, A | zoom, move and show all of a recording |
 | Esc | let go of the selection |

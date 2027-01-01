@@ -69,7 +69,7 @@ const INPUTS: [&str; CHANNELS] = ["CH 1", "CH 2", "CH 3"];
 const FONT: &str = if cfg!(windows) { "Bahnschrift" } else { ".SystemUIFont" };
 const SIDE: f32 = 308.;
 /// Room for the names of the knobs.
-const NAMES: f32 = 58.;
+const NAMES: f32 = 64.;
 
 /// Trace and jack colours: print, LED and patch cable.
 fn channel_color(channel: usize) -> Hsla {
@@ -461,6 +461,11 @@ impl Panel {
         }
     }
 
+    /// The picture that is held. Only the Scope screen has the key for it.
+    fn held(&self) -> Option<&Trace> {
+        self.held.as_ref().filter(|_| self.screen == Screen::Scope)
+    }
+
     /// Whether the recording shows.
     fn plays(&self, state: &State) -> bool {
         self.playback && state.take.is_some()
@@ -762,16 +767,23 @@ impl Panel {
             "s" if self.screen == Screen::Scope || self.playback => {
                 self.save(if shift { "csv" } else { "wav" }, cx);
             }
-            "o" => {
+            "o" if self.pictures() && !self.playback => {
                 self.overlay = !self.overlay;
                 cx.notify();
             }
-            "1" | "2" | "3" => {
+            "1" | "2" | "3"
+                if self.playback || self.pictures() || self.screen == Screen::Spectrum =>
+            {
                 let channel = event.keystroke.key.as_bytes()[0] - b'1';
                 self.toggle_channel(channel as usize, cx);
             }
             _ => {}
         }
+    }
+
+    /// Whether the live picture shows, if not the recording: also beside the states and the settings.
+    fn pictures(&self) -> bool {
+        matches!(self.screen, Screen::Scope | Screen::State | Screen::Settings)
     }
 
     fn toggle_channel(&mut self, channel: usize, cx: &mut Context<Self>) {
@@ -1070,7 +1082,7 @@ impl Panel {
                 self.setting(state, name, Setting::Coupling(ch), choices, cx).flex_1()
             })
             .collect();
-        row("Coupling").gap(px(6.)).children(switches)
+        row("Coupling").child(div().flex_1().flex().gap(px(6.)).children(switches))
     }
 
     /// Jack, range, offset and coupling of each channel, for the scope or the Lissajous figure.
@@ -1081,10 +1093,17 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let heads = if figure { self.figure_heads(state) } else { self.jacks(cx) };
+        // The figure has only two of them.
+        let axes = self.axes(state);
+        let unused = |ch: u8| figure && !axes.contains(&(ch as usize));
         let mut knobs = |name: &'static str, knob: fn(u8) -> Knob| {
             let knobs: Vec<_> = (0..CHANNELS as u8)
-                .map(|ch| self.knob(state, knob(ch), format!("{name} of channel {}", ch + 1), cx))
-                .map(|knob| div().flex_1().flex().justify_center().child(knob))
+                .map(|ch| {
+                    let knob =
+                        self.knob(state, knob(ch), format!("{name} of channel {}", ch + 1), cx);
+                    let place = div().flex_1().flex().justify_center().child(knob);
+                    place.when(unused(ch), |s| s.opacity(0.4))
+                })
                 .collect();
             row(name).children(knobs)
         };
@@ -1236,6 +1255,7 @@ impl Panel {
                 div().size(px(11.)).rounded_full().bg(rgb(RED))
             })
             .child(gpui::text!(id = "status", status))
+            .when(!on && !state.connected(), |s| s.opacity(0.5))
             .on_click(cx.listener(|panel, _, _, cx| panel.toggle_recording(cx)));
         // These are about the live view. The recording has its own below it.
         let plays = self.plays(state);
@@ -1247,16 +1267,21 @@ impl Panel {
             _ => None,
         };
         let run = run.map(|setting| {
-            self.setting(state, "Scope", setting, [("Run", 1), ("Stop", 0)], cx).flex_1()
+            self.setting(state, "Scope", setting, [("Run", 1), ("Stop", 0)], cx)
+                .flex_1()
+                .when(!state.connected(), |s| s.opacity(0.5))
         });
+        let nothing = self.held.is_none() && state.trace.is_none();
         let keys = match self.screen {
             _ if plays => Vec::new(),
             Screen::Scope => vec![
                 small_key("Hold", "Hold the picture", Some(self.held.is_some()))
+                    .when(nothing, |s| s.opacity(0.5))
                     .when(state.original, |s| s.flex_1())
                     .tooltip(tip("Keep this picture in the window (H)"))
                     .on_click(cx.listener(|p, _, _, cx| p.toggle_hold(cx))),
                 small_key("Save", "Save picture", None)
+                    .when(nothing, |s| s.opacity(0.5))
                     .when(state.original, |s| s.flex_1())
                     .tooltip(tip("Save the picture (S)"))
                     .on_click(cx.listener(|p, _, _, cx| p.save("wav", cx))),
@@ -1280,17 +1305,21 @@ impl Panel {
             .when(second, |s| s.child(div().flex().gap(px(8.)).children(run).children(keys)))
     }
 
-    /// Below the recording, which gets the whole width: no other setting changes what it shows.
-    fn bar(&self, state: &State, cx: &mut Context<Self>) -> gpui::Div {
+    /// Below the recording, which gets the whole width. Record is where it is beside the live screens.
+    fn bar(&self, state: &State, take: &Take, cx: &mut Context<Self>) -> gpui::Div {
+        let some = !take.timeline().is_empty();
         div()
             .flex()
             .flex_none()
             .items_center()
+            .pl(px(16.))
             .bg(rgb(PANEL))
             .border_t_1()
             .border_color(rgb(EDGE))
+            .child(self.jacks(cx).w(px(216.)).pl_0())
+            .child(div().flex_1())
+            .children(some.then(|| self.tools(cx)))
             .child(self.transport(state, cx).w(px(SIDE)))
-            .child(self.jacks(cx).w(px(SIDE)).pl_0())
     }
 
     fn controls(&self, state: &State, cx: &mut Context<Self>) -> gpui::Div {
@@ -1341,7 +1370,7 @@ impl Panel {
             )
     }
 
-    fn measurements(&self, state: &State) -> impl IntoElement + use<> {
+    fn measurements(&self, state: &State, wide: bool) -> gpui::Div {
         const HEAD: [&str; 6] = ["Vmin", "Vmax", "Vavg", "Vpp", "Vrms", "Freq"];
         let plays = self.plays(state);
         let of = match (plays, self.selection.is_some()) {
@@ -1349,7 +1378,7 @@ impl Panel {
             (true, false) => "In view",
             (true, true) => "Selection",
         };
-        let trace = self.held.as_ref().or(state.trace.as_ref());
+        let trace = self.held().or(state.trace.as_ref());
         let rows = (0..CHANNELS).filter(|ch| self.shown[*ch]).map(|ch| {
             let measured = if plays {
                 self.measurements.values[ch]
@@ -1369,15 +1398,15 @@ impl Panel {
             });
             (ch, cells)
         });
-        table(of, HEAD, rows)
+        table(of, HEAD, rows, wide)
     }
 
     /// The live picture.
     fn live(&self, state: &State) -> impl IntoElement + use<> {
-        let trace = self.held.clone().or(state.trace.clone());
+        let trace = self.held().or(state.trace.as_ref()).cloned();
         let setup = trace.as_ref().and_then(|trace| trace.setup).unwrap_or(self.setup);
         // Of the Scope as it is set now, so not with an older picture.
-        let trigger = state.value(Setting::Level).filter(|_| self.held.is_none()).map(|level| {
+        let trigger = state.value(Setting::Level).filter(|_| self.held().is_none()).map(|level| {
             let width = self.value(state, Setting::Width).max(1) as f32;
             let position = self.value(state, Setting::Position) as f32;
             screen::Trigger {
@@ -1437,8 +1466,8 @@ impl Panel {
             .child(recording::paint(lanes))
     }
 
-    /// What goes with the recording: how much of it shows, and keys for the view and the files.
-    fn tools(&self, take: &Take, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// How much of the recording shows, and how to select a part.
+    fn about(&self, take: &Take) -> [String; 2] {
         let total = take.timeline().len();
         let seconds = |samples: f64| duration(samples / SAMPLE_RATE);
         let hint = match self.selection {
@@ -1454,29 +1483,17 @@ impl Panel {
                 all => seconds(all),
             },
         };
+        [about, hint.into()]
+    }
+
+    /// Keys for the view on the recording and for its files.
+    fn tools(&self, cx: &mut Context<Self>) -> gpui::Div {
         let key =
             |label, name, tooltip: &'static str| small_key(label, name, None).tooltip(tip(tooltip));
         div()
             .flex()
             .flex_none()
-            .items_center()
             .gap(px(6.))
-            .text_size(px(13.))
-            .child(
-                div()
-                    .whitespace_nowrap()
-                    .child(gpui::text!(id = "part", SharedString::from(about))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .pl(px(10.))
-                    .text_size(px(12.5))
-                    .text_color(rgb(FAINT))
-                    .truncate()
-                    .child(hint),
-            )
             .child(
                 key("\u{2212}", "Zoom out", "Zoom out (-)")
                     .on_click(cx.listener(|p, _, _, cx| p.zoom(2., cx))),
@@ -1516,21 +1533,12 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let plays = self.plays(state);
-        let views = state.take.is_some().then(|| {
-            let live = self.switch(
-                "Show",
-                [("Live", !plays), ("Recording", plays)],
-                |panel, i, _| panel.playback = i == 1,
-                cx,
-            );
-            div()
-                .id("views")
-                .flex()
-                .items_center()
-                .px(px(12.))
-                .tooltip(tip("Switch between live and the recording (V)"))
-                .child(live.w(px(180.)))
-        });
+        let views = self.switch(
+            "Show",
+            [("Live", !plays), ("Recording", plays)],
+            |panel, i, _| panel.playback = i == 1,
+            cx,
+        );
         frame::title_bar()
             .child(
                 frame::handle(cx)
@@ -1541,7 +1549,7 @@ impl Panel {
                     .items_center()
                     .gap(px(6.))
                     .pl(px(frame::before_title(window)))
-                    .child(print("Scope Link", 15.).font_weight(FontWeight::MEDIUM).pr(px(12.)))
+                    .child(print("Labor Scope", 15.).font_weight(FontWeight::MEDIUM).pr(px(12.)))
                     .child(parts::led(state.connected().then_some(ORANGE)))
                     .child(
                         div()
@@ -1550,9 +1558,22 @@ impl Panel {
                             .child(gpui::text!(id = "link", state.link_name())),
                     ),
             )
-            .children(views)
-            .child(frame::handle(cx).flex_1().h_full())
-            .children(frame::buttons(window))
+            .child(
+                div()
+                    .id("views")
+                    .px(px(12.))
+                    .tooltip(tip("Switch between live and the recording (V)"))
+                    .child(views.w(px(180.))),
+            )
+            // As wide as the other side, so that the switch is in the middle.
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .child(frame::handle(cx).flex_1().h_full())
+                    .children(frame::buttons(window)),
+            )
     }
 }
 
@@ -1576,15 +1597,24 @@ impl Render for Panel {
             ..self.setup
         };
         let plays = take.is_some();
+        let nothing = take.as_ref().is_some_and(|take| take.timeline().is_empty());
         // The other screens do not need the picture of the Scope.
-        let quiet = state.connected() && (plays || self.screen != Screen::Scope)
-            || self.held.is_some() && self.screen == Screen::Scope;
-        let message = state.message(&setup).filter(|_| !quiet);
-        let empty = !plays
-            && match self.screen {
-                Screen::Scope => self.held.is_none() && state.trace.is_none(),
-                screen => views::measures(screen) && state.readings.is_none(),
-            };
+        let quiet = state.connected() && (plays || !self.pictures()) || self.held().is_some();
+        let message = match state.message(&setup).filter(|_| !quiet) {
+            None if nothing && state.recording.is_none() => Some(if state.original {
+                "The original firmware records to a .csv file, which cannot be shown here.".into()
+            } else {
+                "Nothing recorded yet. Press Record, or R.".into()
+            }),
+            message => message,
+        };
+        let empty = nothing
+            || !plays
+                && if self.pictures() {
+                    self.held().is_none() && state.trace.is_none()
+                } else {
+                    state.readings.is_none()
+                };
         let (message, hint) = if empty { (message, None) } else { (None, message) };
         let message = message.map(over_screen);
         let gaps = take.as_ref().and_then(|take| missing(&take.timeline()));
@@ -1594,63 +1624,83 @@ impl Render for Panel {
         let notes: Vec<_> = notes.into_iter().flatten().filter(|note| !note.is_empty()).collect();
 
         let content = match &take {
+            Some(_) if nothing => div().into_any_element(),
             Some(take) => self.lanes(take, cx).into_any_element(),
-            None if self.screen == Screen::Scope => self.live(&state).into_any_element(),
+            None if self.pictures() => self.live(&state).into_any_element(),
             None => self.view(&state, window, cx),
         };
+        let wide = window.viewport_size().width >= px(2100.);
         let table = match self.screen {
-            _ if plays => Some(self.measurements(&state).into_any_element()),
-            Screen::Scope => Some(self.measurements(&state).into_any_element()),
-            Screen::Spectrum => self.peaks(&state).map(IntoElement::into_any_element),
+            _ if plays || self.pictures() => Some(self.measurements(&state, wide)),
+            Screen::Spectrum => self.peaks(&state, wide),
             _ => None,
         };
-        // States and settings are on the panel itself.
-        let page = !plays && matches!(self.screen, Screen::State | Screen::Settings);
+        let about = take.as_ref().filter(|_| !nothing).map(|take| self.about(take));
         let screen = div()
             .relative()
             .flex_1()
             .min_h_0()
-            .when(!page, |s| {
-                s.rounded(px(8.)).overflow_hidden().border_1().border_color(rgb(EDGE)).bg(rgb(INK))
-            })
+            .rounded(px(8.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(EDGE))
+            .bg(rgb(INK))
             .child(content)
             .children(message);
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .when(plays, |s| s.flex_col())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .px(px(16.))
-                    .pt(px(2.))
-                    .pb(px(10.))
-                    // The screens of the Scope have nothing to do with the recording.
-                    .children((!plays).then(|| self.tabs(&state, cx)))
-                    .child(screen)
-                    .children(take.as_ref().map(|take| self.tools(take, cx)))
-                    .children(table)
-                    .child(
-                        div()
-                            .min_h(px(18.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .text_size(px(12.5))
-                            .text_color(rgb(if wrong { ORANGE } else { FAINT }))
-                            .child(
-                                div().min_w_0().child(gpui::text!(id = "note", notes.join(". "))),
-                            ),
-                    ),
-            )
-            .child(if plays { self.bar(&state, cx) } else { self.controls(&state, cx) });
+        let body =
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .when(plays, |s| s.flex_col())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .px(px(16.))
+                        .pt(px(2.))
+                        // The screens of the Scope have nothing to do with the recording.
+                        .children((!plays).then(|| self.tabs(&state, cx)))
+                        .child(screen)
+                        .children(table)
+                        .child(
+                            div()
+                                // In the margin below the picture, which so never jumps.
+                                .mt(px(-12.))
+                                .min_h(px(24.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(12.))
+                                .text_size(px(12.5))
+                                .text_color(rgb(FAINT))
+                                .children(about.map(|[about, hint]| {
+                                    div()
+                                        .flex()
+                                        .flex_none()
+                                        .gap(px(12.))
+                                        .child(div().text_color(rgb(PRINT)).child(gpui::text!(
+                                            id = "part",
+                                            SharedString::from(about)
+                                        )))
+                                        .child(hint)
+                                }))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .when(wrong, |s| s.text_color(rgb(ORANGE)))
+                                        .child(gpui::text!(id = "note", notes.join(". "))),
+                                ),
+                        ),
+                )
+                .child(match &take {
+                    Some(take) => self.bar(&state, take, cx),
+                    None => self.controls(&state, cx),
+                });
         let root = div()
             .id("labor-scope")
             .role(Role::Application)
@@ -1674,12 +1724,19 @@ impl Render for Panel {
     }
 }
 
-/// Values of the channels that show, with their names above them.
+/// Values of the channels that show, with their names above them. In a `wide` window the channels are
+/// beside each other, so that the numbers of one stay together.
 fn table<const N: usize>(
     of: &'static str,
     head: [&'static str; N],
     rows: impl Iterator<Item = (usize, [String; N])>,
+    wide: bool,
 ) -> gpui::Div {
+    if wide {
+        let channels =
+            rows.map(|row| table(of, head, std::iter::once(row), false).flex_1().max_w(px(1240.)));
+        return div().flex().flex_none().gap(px(32.)).children(channels);
+    }
     let rows = rows.map(|(ch, cells)| {
         let spoken = head.iter().zip(&cells).map(|(name, value)| format!(", {name} {value}"));
         let spoken = format!("{}{}", INPUTS[ch], spoken.collect::<String>());
@@ -1706,8 +1763,6 @@ fn table<const N: usize>(
         .flex_col()
         .flex_none()
         .text_size(px(14.))
-        // The numbers stay together in a wide window.
-        .max_w(px(1100.))
         .child(
             div()
                 .flex()
@@ -1882,7 +1937,6 @@ fn new_file(folder: &Path, kind: &str, extension: &str) -> io::Result<PathBuf> {
     Ok(names.find(|path| !path.exists()).expect("the numbers do not run out"))
 }
 
-/// Opens the window and waits until it is closed. Files go to `folder`.
 /// Without a terminal, as after a double click, Windows opens one just for this program. It would stay
 /// behind the window, and end the program when it closes.
 #[cfg(windows)]
@@ -1897,6 +1951,7 @@ fn leave_own_console() {
     }
 }
 
+/// Opens the window and waits until it is closed. Files go to `folder`.
 pub fn run(connection: Connection, setup: Setup, folder: Option<PathBuf>) -> io::Result<()> {
     let folder = folder
         .or_else(|| Some(dirs::document_dir()?.join("Labor Scope")))
@@ -1907,8 +1962,11 @@ pub fn run(connection: Connection, setup: Setup, folder: Option<PathBuf>) -> io:
     let failure = failed.clone();
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
+        // High enough for all controls of the Scope screen, if the screen of the computer is.
+        let high = cx.primary_display().map_or(px(800.), |d| d.bounds().size.height - px(80.));
+        let opens = size(px(1240.), high.clamp(px(560.), px(900.)));
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(1240.), px(800.)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, opens, cx)),
             window_min_size: Some(size(px(900.), px(560.))),
             titlebar: Some(frame::options()),
             // Only Linux asks this. The title bar of some desktops is light.

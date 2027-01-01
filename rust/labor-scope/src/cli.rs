@@ -12,7 +12,7 @@ use std::{
 };
 
 use clap::{
-    Args, Parser, Subcommand,
+    Args, CommandFactory, Parser, Subcommand,
     builder::styling::{Ansi256Color, Style, Styles},
 };
 use indicatif::{ProgressBar, ProgressStyle};
@@ -47,13 +47,25 @@ const STYLES: Styles = Styles::styled()
     .valid(ORANGE)
     .invalid(RED);
 
+/// Of the help, in columns. Longer lines are hard to read.
+const WIDTH: usize = 100;
+
+const EXAMPLES: &str = "\
+Examples:
+  labor-scope watch --demo                  Look around without a Scope
+  labor-scope measure                       Measure every channel
+  labor-scope set time=5 range2=500mV       Change the Scope
+  labor-scope record take.wav --seconds 10  Record every sample
+  labor-scope record --help                 All about one command
+  labor-scope man                           All about every command";
+
 /// Shows and records the three channels of a Labor Scope.
 ///
 #[cfg_attr(feature = "window", doc = "Without a command this opens the window.")]
 /// Everything works on every screen of the Scope. Only the original firmware needs its scope screen
 /// open to make a new picture.
 #[derive(Debug, Parser)]
-#[command(name = "labor-scope", version, styles = STYLES)]
+#[command(name = "labor-scope", version, styles = STYLES, max_term_width = WIDTH, after_help = EXAMPLES)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -139,6 +151,7 @@ enum Command {
     /// In volts at the inputs: first the channel that goes right, then the one that goes up. The
     /// settings lissajous-axes and lissajous-time say which channels and how long.
     Lissajous {
+        /// Where to save it, such as figure.csv
         file: PathBuf,
         /// Replace the file if it exists
         #[arg(long)]
@@ -146,6 +159,7 @@ enum Command {
     },
     /// Save the current picture as .csv or .wav
     Save {
+        /// Where to save it. The end of the name says how: .csv or .wav
         file: PathBuf,
         /// Replace the file if it exists
         #[arg(long)]
@@ -155,6 +169,7 @@ enum Command {
     ///
     /// Every sample, 48048 a second. With the original firmware: every new picture, to .csv only.
     Record {
+        /// Where to save it. The end of the name says how: .wav or .csv
         file: PathBuf,
         /// Stop after this time
         #[arg(short, long, value_parser = seconds)]
@@ -163,8 +178,14 @@ enum Command {
         #[arg(long)]
         overwrite: bool,
     },
-    /// Run as an MCP server on standard input and output
+    /// Run as an MCP server on standard input and output, for an AI assistant
     Mcp,
+    /// Show the manual: the help of every command
+    Man {
+        /// As a page for the man command of Linux and macOS
+        #[arg(long)]
+        roff: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -311,6 +332,7 @@ pub fn run() -> io::Result<()> {
             }
             Ok(())
         }
+        Command::Man { roff } => writeln!(io::stdout(), "{}", manual(roff).trim_end()),
         Command::Settings { json } => {
             let settings = connection.open()?.settings()?.ok_or_else(original)?;
             print_settings(&settings, json)
@@ -708,6 +730,47 @@ pub fn missing(Taped { lost, gaps, .. }: Taped) -> Vec<String> {
 
 fn warning(text: &str) {
     anstream::eprintln!("{ORANGE}{text}{ORANGE:#}");
+}
+
+/// The help of all commands below each other, as text or as a page for man.
+fn manual(roff: bool) -> String {
+    let mut all = Cli::command().term_width(78);
+    all.build();
+    let mut parts = vec![("labor-scope".to_owned(), all.render_long_help().to_string())];
+    let mut commands: Vec<_> = all.get_subcommands().cloned().collect();
+    commands.retain(|command| command.get_name() != "help");
+    while !commands.is_empty() {
+        // The options of every command are in the first part.
+        let mut command = commands.remove(0).mut_args(|arg| {
+            let hide =
+                arg.is_hide_set() || arg.get_help_heading().is_some() || arg.get_id() == "help";
+            arg.hide(hide)
+        });
+        let name = command.get_bin_name().unwrap_or_default().to_owned();
+        parts.push((name, command.render_long_help().to_string()));
+        let below =
+            command.get_subcommands().filter(|command| command.get_name() != "help").cloned();
+        commands.splice(0..0, below.collect::<Vec<_>>());
+    }
+    if !roff {
+        let parts =
+            parts.into_iter().map(|(name, text)| format!("{}\n\n{text}", name.to_uppercase()));
+        return parts.collect::<Vec<_>>().join("\n\n");
+    }
+    let escaped = |text: &str| {
+        let text = text.replace('\\', "\\e").replace('-', "\\-");
+        // A point at the start of a line would be a command.
+        text.lines().map(|line| format!("\\&{line}\n")).collect::<String>()
+    };
+    let about = all.get_about().map(ToString::to_string).unwrap_or_default();
+    let mut page = format!(
+        ".TH LABOR\\-SCOPE 1 \"\" \"Labor Scope {}\"\n.SH NAME\nlabor\\-scope \\- {about}\n",
+        env!("CARGO_PKG_VERSION"),
+    );
+    for (name, text) in parts {
+        page += &format!(".SH {}\n.nf\n{}.fi\n", name.to_uppercase(), escaped(&text));
+    }
+    page
 }
 
 /// [`settings::HELP`] with each setting on its own line.

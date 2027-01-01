@@ -10,14 +10,15 @@ AppName=Labor Scope
 AppVersion={#Version}
 AppPublisher=Christian van den Berg
 AppPublisherURL=https://github.com/Chri5thian/labor-scope-firmware
-VersionInfoVersion={#Version}
+; Only numbers, so without the end of 2.0.0-beta.1.
+VersionInfoVersion={#Copy(Version, 1, Pos("-", Version + "-") - 1)}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DefaultDirName={autopf}\Labor Scope
 DisableProgramGroupPage=yes
 LicenseFile={#Files}\LICENSE
-SetupIconFile=icon.ico
+SetupIconFile=..\rust\labor-scope\icon.ico
 UninstallDisplayIcon={app}\icon.ico
 WizardStyle=modern dark
 Compression=lzma2
@@ -33,7 +34,7 @@ Name: path; Description: "Let ""labor-scope"" work in a terminal (adds the folde
 
 [Files]
 Source: "{#Files}\*"; DestDir: "{app}"; Flags: ignoreversion
-Source: "icon.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\rust\labor-scope\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Labor Scope"; Filename: "{app}\labor-scope.exe"; IconFilename: "{app}\icon.ico"

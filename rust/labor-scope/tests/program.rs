@@ -292,3 +292,15 @@ fn other_screens() {
     assert!(program(&["lissajous", "--demo", file, "--overwrite"]).status.success());
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn the_manual_has_every_command() {
+    let text = String::from_utf8(program(&["man"]).stdout).unwrap();
+    for command in ["watch", "set", "state load", "record", "mcp"] {
+        let title = format!("LABOR-SCOPE {}\n", command.to_uppercase());
+        assert!(text.contains(&title), "{command}");
+    }
+    assert!(text.contains("range1=5V|4V") && !text.contains('\x1b'));
+    let page = String::from_utf8(program(&["man", "--roff"]).stdout).unwrap();
+    assert!(page.starts_with(".TH ") && page.contains("\\&Usage: labor\\-scope record"));
+}

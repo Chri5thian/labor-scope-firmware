@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Window, div, prelude::*, px, rgb,
+    Pixels, Size, Window, div, prelude::*, px, relative, rgb,
 };
 
 use scope_meters::lissajous::AXES;
@@ -70,28 +70,6 @@ fn hint(text: impl Into<gpui::SharedString>) -> gpui::Div {
     div().text_size(px(12.5)).text_color(rgb(FAINT)).child(text.into())
 }
 
-/// A part of a page, on the panel.
-fn card(title: &'static str) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap(px(12.))
-        .p(px(16.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(rgb(EDGE))
-        .bg(rgb(PANEL))
-        .child(print(title, 13.).font_weight(FontWeight::MEDIUM))
-}
-
-/// What a control is for, with the control at the right.
-fn line(name: &'static str, about: &'static str) -> gpui::Div {
-    div().flex().items_center().gap(px(20.)).child(
-        div().flex_1().min_w_0().flex().flex_col().child(print(name, 13.)).child(hint(about)),
-    )
-}
-
 impl Panel {
     /// Opens a screen here and on the Scope.
     pub fn open(&mut self, screen: Screen, cx: &mut Context<Self>) {
@@ -141,9 +119,9 @@ impl Panel {
         div().flex().flex_none().gap(px(4.)).ml(px(-10.)).children(tabs)
     }
 
-    /// What the chosen screen shows, besides that of the scope.
+    /// What the chosen screen shows, if that is not the live picture.
     pub fn view(&self, state: &State, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let wide = window.viewport_size().width > px(1050.);
+        let room = window.viewport_size();
         let readings = state.readings.clone();
         match (self.screen, readings) {
             (Screen::Lissajous, Some(readings)) => self.figure(state, readings).into_any_element(),
@@ -151,11 +129,11 @@ impl Panel {
                 self.spectrum(state, readings, cx).into_any_element()
             }
             (Screen::Voltmeter, Some(readings)) => {
-                self.voltmeter(state, &readings, wide, cx).into_any_element()
+                self.voltmeter(state, &readings, room, cx).into_any_element()
             }
-            (Screen::Tuner, Some(readings)) => self.tuner(state, &readings, cx).into_any_element(),
-            (Screen::State, _) => self.states(state, wide, cx).into_any_element(),
-            (Screen::Settings, _) => self.settings(state, cx).into_any_element(),
+            (Screen::Tuner, Some(readings)) => {
+                self.tuner(state, &readings, room, cx).into_any_element()
+            }
             _ => div().into_any_element(),
         }
     }
@@ -206,6 +184,7 @@ impl Panel {
                 ]
             }
             Screen::State => vec![
+                self.states(state, cx).into_any_element(),
                 section()
                     .gap(px(8.))
                     .child(hint(
@@ -215,15 +194,7 @@ impl Panel {
                     .child(hint("What the Settings screen has is not in a state."))
                     .into_any_element(),
             ],
-            _ => vec![
-                section()
-                    .gap(px(8.))
-                    .child(hint(
-                        "Calibrating and the factory reset are only on the Scope itself. Hold its \
-                         knob for the menu, and choose Settings.",
-                    ))
-                    .into_any_element(),
-            ],
+            _ => self.settings(state, cx),
         }
     }
 
@@ -232,12 +203,12 @@ impl Panel {
     }
 
     /// Which channels go right and up.
-    fn axes(&self, state: &State) -> [usize; 2] {
+    pub fn axes(&self, state: &State) -> [usize; 2] {
         let pair = self.value(state, Setting::LissajousAxes).clamp(0, 2);
         AXES[pair as usize].map(usize::from)
     }
 
-    /// The channels above the knobs of the figure, with a plug in the two that it has.
+    /// The channels above the knobs of the figure, in colour the two that it has.
     pub fn figure_heads(&self, state: &State) -> gpui::Div {
         let axes = self.axes(state);
         heads(std::array::from_fn(|ch| axes.contains(&ch)))
@@ -399,7 +370,7 @@ impl Panel {
     }
 
     /// The peak of each channel, and what it has at the cursor.
-    pub fn peaks(&self, state: &State) -> Option<impl IntoElement + use<>> {
+    pub fn peaks(&self, state: &State, wide: bool) -> Option<gpui::Div> {
         let readings = state.readings.as_ref()?;
         let (scales, cursor) = (self.scales(state), self.cursor(state));
         let cells = |ch: usize| {
@@ -416,16 +387,20 @@ impl Panel {
         };
         const HEAD: [&str; 4] = ["Peak", "Level", "Cursor", "Level there"];
         let shown = (0..CHANNELS).filter(|ch| self.shown[*ch]);
-        Some(super::table("Spectrum", HEAD, shown.map(|ch| (ch, cells(ch)))))
+        Some(super::table("Spectrum", HEAD, shown.map(|ch| (ch, cells(ch))), wide))
     }
 
     fn voltmeter(
         &self,
         state: &State,
         readings: &Readings,
-        wide: bool,
+        room: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        // As large as it fits, as it is read from a distance.
+        let large = ((room.height - px(114.)) / px(6.)).min((room.width - px(520.)) / px(6.2));
+        let large = large.clamp(40., 220.);
+        let small = (large / 5.).max(15.);
         let rms = self.value(state, Setting::VoltmeterMode) != 0;
         let chosen = self.value(state, Setting::VoltmeterChannel);
         let (levels, kind) = if rms { (&readings.rms, "RMS") } else { (&readings.mean, "Mean") };
@@ -436,9 +411,9 @@ impl Panel {
             let extreme = |name, value: String| {
                 div()
                     .flex()
-                    .gap(px(14.))
-                    .child(print(name, 13.).w(px(32.)).text_color(rgb(FAINT)))
-                    .child(print(value, 15.))
+                    .items_baseline()
+                    .child(print(name, small * 0.87).w(px(small * 3.)).text_color(rgb(FAINT)))
+                    .child(print(value, small))
             };
             let row = super::button(format!("voltmeter {ch}"), spoken, on)
                 .relative()
@@ -459,24 +434,15 @@ impl Panel {
                 )
                 .child(
                     div()
-                        .w(px(if wide { 110. } else { 64. }))
+                        .w(px(if room.width > px(1050.) { 110. } else { 64. }))
                         .flex_none()
                         .child(print(INPUTS[ch], 15.).text_color(channel_color(ch)))
                         .child(print(kind, 12.5).text_color(rgb(FAINT))),
                 )
-                .child(print(now, if wide { 64. } else { 40. }).flex_1().text_color(rgb(if on {
-                    PRINT
-                } else {
-                    FAINT
-                })))
+                // Room for two digits before the point, so that the others stay where they are.
+                .child(print(now, large).w(px(large * 4.6)).flex_none().line_height(relative(1.2)))
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .items_end()
-                        .child(extreme("Max", max))
-                        .child(extreme("Min", min)),
+                    div().flex().flex_col().child(extreme("Max", max)).child(extreme("Min", min)),
                 )
                 .on_click(cx.listener(move |panel, _, _, cx| {
                     panel.set(Setting::VoltmeterChannel, ch as i16, cx);
@@ -492,8 +458,12 @@ impl Panel {
         &self,
         state: &State,
         readings: &Readings,
+        room: Size<Pixels>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        // Larger in a large window.
+        let scale = ((room.height - px(114.)) / px(690.)).min((room.width - px(340.)) / px(900.));
+        let scale = scale.clamp(1., 2.);
         let chosen = self.value(state, Setting::TunerChannel).clamp(0, 2) as usize;
         let note = readings.notes[chosen].as_ref();
         let large = match note {
@@ -502,21 +472,25 @@ impl Panel {
                 .flex_col()
                 .items_center()
                 .child(
-                    print(note.name.clone(), 104.)
-                        .line_height(px(112.))
+                    print(note.name.clone(), 104. * scale)
+                        .line_height(px(112. * scale))
                         .text_color(rgb(plots::tuned(note.cents))),
                 )
-                .child(print(format!("{:.1} Hz", note.hertz), 22.))
-                .child(print(off(note.cents), 14.).pt(px(4.)).text_color(rgb(FAINT))),
+                .child(print(format!("{:.1} Hz", note.hertz), 22. * scale))
+                .child(
+                    print(off(note.cents), 14. * scale).pt(px(4. * scale)).text_color(rgb(FAINT)),
+                ),
             None => div()
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(print("-", 104.).line_height(px(112.)).text_color(rgb(GROOVE)))
-                .child(print("No note", 22.))
                 .child(
-                    print("It needs a signal that goes below -1 V.", 14.)
-                        .pt(px(4.))
+                    print("-", 104. * scale).line_height(px(112. * scale)).text_color(rgb(GROOVE)),
+                )
+                .child(print("No note", 22. * scale))
+                .child(
+                    print("It needs a signal that goes below -1 V.", 14. * scale)
+                        .pt(px(4. * scale))
                         .text_color(rgb(FAINT)),
                 ),
         };
@@ -571,26 +545,21 @@ impl Panel {
                             .left(px(12.))
                             .child(print(INPUTS[chosen], 12.).text_color(channel_color(chosen))),
                     )
-                    .child(plots::dial(note.map(|note| note.cents)))
-                    .child(large.mt(px(-28.))),
+                    .child(plots::dial(note.map(|note| note.cents), scale))
+                    .child(large.mt(px(-28. * scale))),
             )
             .child(div().h(px(1.)).bg(rgb(EDGE)))
             .child(div().flex().flex_none().children(others))
     }
 
     /// The eight states of the Scope.
-    fn states(
-        &self,
-        state: &State,
-        wide: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn states(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let filled = state.device().map_or(0, |device| device.states);
-        let cards: Vec<_> = (0..STATES)
+        let rows: Vec<_> = (0..STATES)
             .map(|slot| {
                 let (full, asks) = (filled >> slot & 1 == 1, self.asking == Some(slot));
                 let keys = if asks {
-                    [
+                    vec![
                         key(slot, "Replace", "Replace state")
                             .bg(rgb(ORANGE))
                             .text_color(rgb(PANEL))
@@ -601,66 +570,41 @@ impl Panel {
                         })),
                     ]
                 } else {
-                    [
-                        key(slot, "Load", "Load state")
-                            .when(!full, |s| s.opacity(0.35).cursor_default())
-                            .when(full, |s| {
-                                s.on_click(cx.listener(move |p, _, _, cx| {
-                                    p.state_job(Job::Load(slot), cx);
-                                }))
-                            }),
-                        key(slot, "Save", "Save state")
-                            .on_click(cx.listener(move |p, _, _, cx| p.ask_state(slot, full, cx))),
-                    ]
+                    let load = full.then(|| {
+                        key(slot, "Load", "Load state").on_click(
+                            cx.listener(move |p, _, _, cx| p.state_job(Job::Load(slot), cx)),
+                        )
+                    });
+                    let save = key(slot, "Save", "Save state")
+                        .on_click(cx.listener(move |p, _, _, cx| p.ask_state(slot, full, cx)));
+                    load.into_iter().chain([save]).collect()
                 };
-                let status = match (asks, full) {
-                    (true, _) => "Replace what it has?",
-                    (_, true) => "In use",
-                    _ => "Empty",
+                let (status, ink) = match (asks, full) {
+                    (true, _) => ("Replace it?", ORANGE),
+                    (_, true) => ("In use", PRINT),
+                    _ => ("Empty", FAINT),
                 };
                 let number = slot + 1;
                 div()
                     .flex()
-                    .flex_col()
-                    .justify_between()
-                    .gap(px(14.))
-                    .p(px(16.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(rgb(if asks { ORANGE } else { EDGE }))
-                    .bg(rgb(PANEL))
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(30.))
                     .child(
                         said(("state", slot as usize), format!("State {number}: {status}"))
+                            .flex_1()
                             .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        print(number.to_string(), 30.).text_color(rgb(if full {
-                                            PRINT
-                                        } else {
-                                            FAINT
-                                        })),
-                                    )
-                                    .child(parts::led(full.then_some(ORANGE))),
-                            )
-                            .child(print(status, 12.5).text_color(rgb(if asks {
-                                ORANGE
-                            } else {
-                                FAINT
-                            }))),
+                            .items_center()
+                            .gap(px(8.))
+                            .child(print(number.to_string(), 15.).w(px(12.)))
+                            .child(parts::led(full.then_some(ORANGE)))
+                            .child(print(status, 12.5))
+                            .text_color(rgb(ink)),
                     )
-                    .child(div().flex().gap(px(6.)).children(keys))
+                    .children(keys)
             })
             .collect();
-        div()
-            .id("states")
-            .size_full()
-            .overflow_y_scroll()
-            .child(div().grid().grid_cols(if wide { 4 } else { 2 }).gap(px(12.)).children(cards))
+        section().gap(px(4.)).children(rows)
     }
 
     /// Saves in an empty state, and asks first for one that has something.
@@ -689,12 +633,13 @@ impl Panel {
         cx.notify();
     }
 
-    /// What the Settings screen of the Scope has, besides what only its own knob can do.
-    fn settings(&self, state: &State, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// What the Settings screen of the Scope has, besides what only its own knob can do and the width,
+    /// which is beside the time.
+    fn settings(&self, state: &State, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let knobs = [
             (Knob::Brightness, "Brightness"),
             (Knob::Dim, "Dim after"),
-            (Knob::ScreenSaver, "Screen saver after"),
+            (Knob::ScreenSaver, "Screen saver"),
         ]
         .map(|(knob, name)| {
             div()
@@ -706,11 +651,8 @@ impl Panel {
                 .child(self.knob(state, knob, name.into(), cx))
         });
         let fine = self.setting(state, "Fine time", Setting::FineTime, SWITCH, cx);
-        let free =
-            [("100 ms", 0), ("200 ms", 1), ("500 ms", 2), ("1 s", 3), ("2 s", 4), ("Never", 5)];
+        let free = [("0.1", 0), ("0.2", 1), ("0.5", 2), ("1", 3), ("2", 4), ("Never", 5)];
         let free = self.setting(state, "Trigger off from", Setting::NoTrigger, free, cx);
-        let width = [("x1", 128), ("x2", 256), ("x4", 512)];
-        let width = self.setting(state, "Scope width", Setting::Width, width, cx);
         let device = state.device().unwrap_or_default();
         let board = match device.board {
             0 => "Unknown".into(),
@@ -723,52 +665,48 @@ impl Panel {
                 .child(print(name, 13.).text_color(rgb(FAINT)))
                 .child(print(value, 13.))
         };
-        div().id("settings").size_full().overflow_y_scroll().child(
-            div()
-                .max_w(px(900.))
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(card("Display of the Scope").child(div().flex().children(knobs)))
+        vec![
+            section().child(div().flex().children(knobs)).into_any_element(),
+            section()
+                .gap(px(4.))
+                .child(row("Fine time").child(fine.flex_1()))
+                .child(hint(
+                    "The Time knob of the Scope goes through every millisecond. Here, right-click \
+                     Time to type one.",
+                ))
+                .into_any_element(),
+            section()
+                .gap(px(4.))
+                .child(print("Trigger off from, in seconds", 12.5).text_color(rgb(FAINT)))
+                .child(free)
+                .child(hint("From this Time on it draws without a trigger."))
+                .into_any_element(),
+            section()
+                .gap(px(8.))
                 .child(
-                    card("Scope screen")
-                        .child(
-                            line("Fine time", "The Time knob goes through every millisecond.")
-                                .child(fine.w(px(150.))),
-                        )
-                        .child(
-                            line(
-                                "Trigger off from",
-                                "From this Time on it draws without a trigger.",
-                            )
-                            .child(free.w(px(330.))),
-                        )
-                        .child(
-                            line("Width", "How much of the signal one picture has.")
-                                .child(width.w(px(150.))),
-                        ),
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(fact("hardware", "Hardware", board))
+                        .child(fact(
+                            "firmware",
+                            "Firmware",
+                            format!("{}.{}", device.version[0], device.version[1]),
+                        )),
                 )
-                .child(
-                    card("About this Scope").child(
-                        div()
-                            .flex()
-                            .gap(px(40.))
-                            .child(fact("hardware", "Hardware version", board))
-                            .child(fact(
-                                "firmware",
-                                "Firmware version",
-                                format!("{}.{}", device.version[0], device.version[1]),
-                            )),
-                    ),
-                ),
-        )
+                .child(hint(
+                    "Calibrating and the factory reset are only on the Scope itself. Hold its knob \
+                     for the menu, and choose Settings.",
+                ))
+                .into_any_element(),
+        ]
     }
 }
 
 /// A key of one of the states.
 fn key(slot: u8, label: &'static str, name: &'static str) -> gpui::Stateful<gpui::Div> {
     let id = format!("{label} {slot}");
-    super::numbered_key(id, label, format!("{name} {}", slot + 1), None).flex_1()
+    super::numbered_key(id, label, format!("{name} {}", slot + 1), None)
 }
 
 /// The names of the channels above a row for each of them.
@@ -779,10 +717,8 @@ fn heads(lit: [bool; CHANNELS]) -> gpui::Div {
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(4.))
             .py(px(4.))
-            .text_color(rgb(if lit[ch] { PRINT } else { FAINT }))
-            .child(parts::jack(lit[ch].then(|| channel_color(ch))))
+            .text_color(if lit[ch] { channel_color(ch) } else { rgb(FAINT).into() })
             .child(print(INPUTS[ch], 13.))
     });
     div().flex().pl(px(super::NAMES)).children(heads)
