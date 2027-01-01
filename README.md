@@ -69,7 +69,8 @@ If you unpacked the program instead of installing it, or dragged it to Applicati
 Both pictures show the made-up signals of `--demo`.
 
 Channel 3 has no input of its own: it is the audio output of the Labor, so its height follows the volume
-there.
+there. That output only passes changes, so a steady voltage such as a CV does not show there, also with the coupling on DC.
+Connect it to IN1 or IN2.
 
 The Scope takes 48048 samples a second of each channel, so it can show signals up to 24 kHz. A sample has 12 bits:
 4096 steps of about 5 mV, from -10 to +10 V. [More about that](docs/window.md#how-fast-and-how-precise-the-scope-measures).

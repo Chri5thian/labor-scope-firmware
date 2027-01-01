@@ -69,6 +69,9 @@ Voltmeter, Spectrum, Tuner, Lissajous and recording (version 2) do not need the 
   or as [options](command-line.md#options-for-every-command). If the Scope is stopped: as they were when it stopped.
 - **`OVER`, or the top of the wave is flat:** the signal is larger than the Range allows. Choose a larger Range.
 - **Channel 3 changes with the volume:** that is right. It is the audio output of the Labor and has no input of its own.
+- **Channel 3 stays at 0 V with a steady voltage, such as a CV:** that is right too, also with the coupling on DC. The
+  amplifier of the Labor is AC coupled: it only passes changes. So you see a short bump when you turn the CV, and a very slow
+  square wave gets sloping tops. Connect the CV to IN1 or IN2, and set that channel to DC.
 - **A `-` instead of a value:** the Time setting is too slow for the signal, or there are no two whole waves in the
   picture.
 - **The tuner shows nothing:** the wave must go below -1 V and above 0 V. Try `labor-scope set coupling=ac`.
