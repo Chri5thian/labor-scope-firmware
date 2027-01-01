@@ -107,9 +107,12 @@ impl Settings {
     pub fn set_width(&mut self, columns: i16, scope: &mut Scope) {
         let i = Item::ScopeWidth as usize;
         let known = WIDTHS.iter().position(|&width| width as i16 == columns);
-        if let Some(known) = known.filter(|_| columns != scope.width as i16) {
+        if let Some(known) = known {
+            // Without a settings file the scope has another width than this says.
             self.0[i] = known as u8;
-            scope.set_width(WIDTHS[known]);
+            if columns != scope.width as i16 {
+                scope.set_width(WIDTHS[known]);
+            }
         }
     }
 

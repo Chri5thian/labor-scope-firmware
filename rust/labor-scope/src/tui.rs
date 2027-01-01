@@ -456,8 +456,8 @@ impl<F: FnMut() -> io::Result<Source>> Reader<F> {
                 let now = source.change(&[(setting, value)])?;
                 lock(&self.state).follow(Some(now));
             }
-            Order::Save(_) if self.tape.is_some() => {
-                let why = "End the recording first. The Scope misses samples while it saves.";
+            Order::Load(_) | Order::Save(_) if self.tape.is_some() => {
+                let why = "End the recording first. A state would make the Scope miss samples.";
                 lock(&self.state).note = Some(why.into());
             }
             Order::Load(slot) | Order::Save(slot) => {
@@ -731,7 +731,8 @@ impl View {
                 _ => {}
             }
         }
-        if let KeyCode::Char(lane @ '1'..='3') = key.code {
+        let lanes = matches!(state.screen, Screen::Scope | Screen::Spectrum | Screen::Voltmeter);
+        if let (KeyCode::Char(lane @ '1'..='3'), true) = (key.code, lanes) {
             self.shown[lane as usize - '1' as usize] ^= true;
         }
         if let (Some(_), Some(setting)) = (&state.settings, self.setting(state.screen)) {
@@ -1796,8 +1797,11 @@ mod tests {
         for (screen, _) in TABS {
             open(&feed, screen);
         }
-        feed.send(Order::Save(0));
-        wait_for(&feed, |state| state.note.as_ref().is_some_and(|n| n.contains("End the")));
+        for order in [Order::Save(0), Order::Load(0)] {
+            feed.send(order);
+            wait_for(&feed, |state| state.note.as_ref().is_some_and(|n| n.contains("End the")));
+            lock(&feed.state).note = None;
+        }
         open(&feed, Screen::Spectrum);
         let seconds = lock(&feed.state).recording.as_ref().unwrap().seconds;
         feed.send(Order::Record);

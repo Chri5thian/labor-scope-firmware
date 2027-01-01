@@ -118,6 +118,11 @@ impl Spectrum {
         } else {
             self.linear_columns(columns);
         }
+        self.use_size();
+    }
+
+    /// Takes the wanted size now, and starts a new block if it runs.
+    pub fn use_size(&mut self) {
         self.size = self.wanted;
         if self.running {
             self.count = 0;

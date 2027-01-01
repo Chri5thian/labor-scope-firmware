@@ -42,12 +42,19 @@ impl MainMenu {
         self.angle.now = self.angle.target;
     }
 
-    /// Points at the screen that a saved state or the computer opens.
+    /// Points at the screen that a saved state opens.
     pub fn open(&mut self, screen: Screen) {
         if let Some(i) = ENTRIES.iter().position(|entry| entry.0 == screen) {
             self.selected = i as u8;
             self.opened(screen);
         }
+    }
+
+    /// As [`Self::open`] for the computer. After a state that is loaded with the knob, the original can
+    /// miss the first step of the knob in this menu.
+    pub fn point_at(&mut self, screen: Screen) {
+        self.open(screen);
+        self.shown = self.selected;
     }
 
     fn opened(&mut self, screen: Screen) {

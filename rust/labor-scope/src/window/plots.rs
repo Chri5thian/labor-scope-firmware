@@ -13,6 +13,8 @@ use super::{
     parts::{chip, color, line, trail, write},
     recording::round_step,
 };
+use scope_meters::spectrum::COLUMNS;
+
 use crate::{
     meters::{Amplitudes, decibel},
     trace::CHANNELS,
@@ -150,6 +152,17 @@ impl Scales {
         if self.log { LOWEST * (self.max / LOWEST).powf(across) } else { across * self.max }
     }
 
+    /// Where the Scope has a column, from 0 to 1.
+    pub fn place(&self, column: u8) -> f32 {
+        (column as f32 + if self.log { 0.5 } else { 0. }) / COLUMNS as f32
+    }
+
+    /// What the Scope shows in a column.
+    pub fn in_column(&self, amplitudes: &Amplitudes, column: u8) -> Option<f32> {
+        let edge = |column: f32| self.hertz(column / COLUMNS as f32) as f64;
+        amplitudes.in_column(edge(column as f32), edge(column as f32 + 1.))
+    }
+
     /// From 0 at the bottom to 1 at the top.
     fn up(&self, volts: f32) -> f32 {
         let part = if self.decibel {
@@ -196,22 +209,14 @@ impl Scales {
     }
 }
 
-/// What there is at a frequency, also between two bins.
-pub fn level_at(amplitudes: &Amplitudes, hertz: f32) -> Option<f32> {
-    let at = hertz / amplitudes.hertz as f32;
-    let (low, part) = (at as usize, at.fract());
-    let first = *amplitudes.volts.get(low)?;
-    Some(first + (amplitudes.volts.get(low + 1).unwrap_or(&first) - first) * part)
-}
-
 pub struct Spectrum {
     pub readings: Arc<Readings>,
     pub scales: Scales,
     pub shown: [bool; CHANNELS],
     pub chosen: usize,
     pub grid: bool,
-    /// The Scope's own, from 0 to 1. None at the left edge, where it starts.
-    pub cursor: Option<f32>,
+    /// The column of the Scope's own. None at the left edge, where it starts.
+    pub cursor: Option<u8>,
     pub mouse: Option<Point<Pixels>>,
     /// Where the curves were drawn.
     pub plot: Rc<Cell<Bounds<Pixels>>>,
@@ -279,11 +284,13 @@ impl Spectrum {
             }
         });
 
-        if let Some(cursor) = self.cursor {
-            // Low and under the peak, so that the words of both can be read.
-            self.mark(cursor, color(ORANGE), high - px(28.), plot, window, cx);
-        }
         let amplitudes = &self.readings.amplitudes[self.chosen];
+        if let Some(column) = self.cursor {
+            let level = self.scales.in_column(amplitudes, column);
+            // Low and under the peak, so that the words of both can be read.
+            let down = high - px(28.);
+            self.mark(self.scales.place(column), level, color(ORANGE), down, plot, window, cx);
+        }
         let peak = amplitudes.peak().filter(|(hertz, _)| *hertz as f32 <= self.scales.max);
         if let Some((hertz, volts)) = peak.filter(|_| chosen.is_some()) {
             let x = left + wide * self.scales.across(hertz as f32);
@@ -299,16 +306,21 @@ impl Spectrum {
         let over = self.mouse.filter(|mouse| plot.contains(mouse));
         let across = over.map(|mouse| (mouse, (mouse.x - left) / wide));
         // Not twice at the same place.
-        let apart = |at: f32| self.cursor.is_none_or(|cursor| (at - cursor).abs() > 0.01);
+        let apart = |at: f32| {
+            self.cursor.is_none_or(|column| (at - self.scales.place(column)).abs() > 0.01)
+        };
         if let Some((mouse, across)) = across.filter(|(_, across)| apart(*across)) {
-            self.mark(across, color(FAINT), mouse.y - top - px(28.), plot, window, cx);
+            let level = amplitudes.at(self.scales.hertz(across) as f64);
+            self.mark(across, level, color(FAINT), mouse.y - top - px(28.), plot, window, cx);
         }
     }
 
     /// A line at a frequency, and what the chosen channel has there.
+    #[expect(clippy::too_many_arguments, reason = "where, what and how, and GPUI's own two")]
     fn mark(
         &self,
         across: f32,
+        level: Option<f32>,
         ink: Hsla,
         down: Pixels,
         plot: Bounds<Pixels>,
@@ -318,7 +330,6 @@ impl Spectrum {
         let x = plot.left() + plot.size.width * across;
         line(window, &[(x, plot.top()), (x, plot.bottom())], 1., ink.opacity(0.6));
         let hertz = self.scales.hertz(across);
-        let level = level_at(&self.readings.amplitudes[self.chosen], hertz);
         let level = level.map(|volts| format!("   {}", self.scales.level(volts)));
         let text = format!("{hertz:.0} Hz{}", level.unwrap_or_default());
         chip(window, cx, text, point(x, plot.top() + down.max(px(0.))), plot, color(PRINT));
@@ -423,11 +434,16 @@ mod tests {
     }
 
     #[test]
-    fn reads_between_the_bins() {
-        let amplitudes = Amplitudes { volts: vec![0., 1., 3.], hertz: 100. };
-        let level = |hertz| level_at(&amplitudes, hertz);
-        assert_eq!([level(100.), level(150.), level(200.)], [Some(1.), Some(2.), Some(3.)]);
-        assert_eq!((level(250.), level(300.)), (Some(3.), None));
+    fn puts_the_cursor_where_the_scope_has_it() {
+        let wide = Scales { max: 24_000., ..LINEAR };
+        assert_eq!(wide.hertz(wide.place(2)), 375.);
+        let log = Scales { max: 24_000., ..LOG };
+        let mut of_the_scope = Box::<scope_meters::spectrum::Spectrum>::default();
+        of_the_scope.log_frequency = true;
+        for column in [1, 60, 127] {
+            let (here, there) = (log.hertz(log.place(column)), of_the_scope.frequency(column));
+            assert!((here / there - 1.).abs() < 0.01, "{here} {there}");
+        }
         assert_eq!((LINEAR.level(2.5), LOG.level(1.)), ("2.50 V".into(), "0.0 dB".into()));
     }
 

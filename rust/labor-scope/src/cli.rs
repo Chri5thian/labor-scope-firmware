@@ -82,7 +82,7 @@ enum Command {
     List,
     /// Show all settings of the Scope, its firmware and its saved states
     Settings {
-        /// Print JSON, for scripts
+        /// Print only the settings, as JSON, for scripts
         #[arg(long)]
         json: bool,
     },
@@ -641,7 +641,7 @@ fn strongest(all: &Amplitudes) -> Vec<Tone> {
         let (hertz, volts) = alone.peak()?;
         Some(Tone { hertz, volts: short(volts), decibel: short(decibel(volts)) })
     };
-    tops.into_iter().take(8).map_while(tone).collect()
+    tops.into_iter().filter_map(tone).take(8).collect()
 }
 
 /// For so many seconds, or until `stop` says so. The Scope's voltmeter needs 0.1 for one reading.
@@ -680,7 +680,9 @@ pub fn lissajous(source: &mut Source) -> io::Result<Figure> {
     }
     let (count, span) = points_for(settings.get(Setting::LissajousTime));
     let samples = count as u64 * (span as u64 + 1);
-    let (meters, missing) = watch(source, &settings, |_, seen| seen >= samples)?;
+    // AC coupling needs a moment before the average is gone.
+    let settled = samples + SAMPLE_RATE as u64 / 2;
+    let (meters, missing) = watch(source, &settings, |_, seen| seen >= settled)?;
     let axes = AXES[settings.get(Setting::LissajousAxes).clamp(0, 2) as usize];
     let [right, up] = axes.map(|ch| ch as usize + 1);
     let points = meters.lissajous().map(|point| point.map(short)).collect();
@@ -947,6 +949,12 @@ mod tests {
         let ((left, right), (low, high)) = (span(0), span(1));
         assert!((left + 4.0).abs() < 0.1 && (right - 4.0).abs() < 0.1, "{left} {right}");
         assert!(low > 0.9 && high < 3.1, "{low} {high}");
+
+        // Also a short figure is without the average when the coupling is AC.
+        let changes = ["coupling3=ac", "lissajous-time=10"];
+        source.change(&changes.map(|change| settings::parse(change).unwrap()).concat()).unwrap();
+        let figure = lissajous(&mut source).unwrap();
+        assert!(figure.points.iter().all(|[_, up]| up.abs() < 0.9), "{:?}", figure.points);
     }
 
     #[test]

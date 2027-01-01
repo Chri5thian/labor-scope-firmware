@@ -239,13 +239,17 @@ impl<P: Read + Write> Link<P> {
                 let synced = Settings::from_bytes(&self.ask(Request::FirstPart)?).is_some();
                 if synced {
                     self.receive()?;
+                    // An ended program can have left a recording on.
+                    self.send(Request::StopRecording)?;
                 }
                 *self.synced.insert(synced)
             }
         };
         let done = if synced { work(self) } else { other(self) };
         // Without an answer to wait for, nothing can still come in.
-        self.dirty = done.as_ref().is_err_and(|e| e.kind() != io::ErrorKind::Unsupported);
+        self.dirty = done.as_ref().is_err_and(|e| {
+            !matches!(e.kind(), io::ErrorKind::Unsupported | io::ErrorKind::NotFound)
+        });
         done
     }
 

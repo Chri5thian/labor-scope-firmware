@@ -43,8 +43,8 @@ use recording::{View, duration};
 
 /// The Time settings in the menu of the Scope, in milliseconds. Its Fine Time has all between.
 const TIMES: [i16; 11] = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
-/// The same for the Lissajous figure. The Scope has all tens up to 250 ms, and then every 250.
-const FIGURE_TIMES: [i16; 10] = [10, 20, 50, 100, 250, 500, 1000, 2000, 4000, 8000];
+/// The same for the Lissajous figure. The Scope only has some times, so not all of these are round.
+const FIGURE_TIMES: [i16; 10] = [10, 20, 52, 104, 250, 500, 1000, 2000, 4000, 8000];
 /// Of the offset and the level, in millivolts.
 const LIMIT: i16 = 20_000;
 /// A longer part is not copied for its measurements: then only the lowest and highest are known.
@@ -1942,7 +1942,15 @@ mod tests {
         assert_eq!(Knob::Level.place(0, 512), 0.5);
 
         let figure = |value, steps| Knob::FigureTime.turned(value, steps, 512);
-        assert_eq!([figure(10, 2), figure(60, 1), figure(8000, 1)], [50, 100, 8000]);
+        assert_eq!([figure(10, 2), figure(60, 1), figure(8000, 1)], [52, 104, 8000]);
+        for time in FIGURE_TIMES {
+            let (count, span) = scope_meters::lissajous::points_for(time);
+            assert_eq!(
+                scope_meters::lissajous::time(count, span) as i16,
+                time,
+                "or the knob gets stuck"
+            );
+        }
         assert_eq!([Knob::Top.turned(1, -1, 512), Knob::Top.turned(9, 3, 512)], [1, 10]);
         assert_eq!(Knob::Brightness.turned(98, 1, 512), 100);
         assert_eq!([1, 10].map(|top| Knob::Top.place(top, 512)), [0., 1.]);

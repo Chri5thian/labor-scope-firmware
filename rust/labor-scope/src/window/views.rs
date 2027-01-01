@@ -315,10 +315,10 @@ impl Panel {
         self.value(state, Setting::SpectrumChannel).clamp(0, 2) as usize
     }
 
-    /// Where the cursor of the Scope is, from 0 to 1, once it was moved.
-    fn cursor(&self, state: &State) -> Option<f32> {
+    /// The column of the cursor of the Scope, once it was moved.
+    fn cursor(&self, state: &State) -> Option<u8> {
         let column = self.value(state, Setting::SpectrumCursor);
-        (column > 0).then(|| (column as f32 + 0.5) / COLUMNS)
+        (1..COLUMNS as i16).contains(&column).then_some(column as u8)
     }
 
     fn spectrum(
@@ -406,15 +406,14 @@ impl Panel {
     pub fn peaks(&self, state: &State) -> Option<impl IntoElement + use<>> {
         let readings = state.readings.as_ref()?;
         let (scales, cursor) = (self.scales(state), self.cursor(state));
-        let at = cursor.map(|across| scales.hertz(across));
         let cells = |ch: usize| {
             let amplitudes = &readings.amplitudes[ch];
             let peak = amplitudes.peak();
-            let there = at.and_then(|hertz| plots::level_at(amplitudes, hertz));
+            let there = cursor.and_then(|column| scales.in_column(amplitudes, column));
             [
                 peak.map(|(hertz, _)| format!("{hertz:.1} Hz")),
                 peak.map(|(_, volts)| scales.level(volts)),
-                at.map(|hertz| format!("{hertz:.0} Hz")),
+                cursor.map(|column| format!("{:.0} Hz", scales.hertz(scales.place(column)))),
                 there.map(|volts| scales.level(volts)),
             ]
             .map(|text| text.unwrap_or("-".into()))
@@ -611,8 +610,7 @@ impl Panel {
                             .when(!full, |s| s.opacity(0.35).cursor_default())
                             .when(full, |s| {
                                 s.on_click(cx.listener(move |p, _, _, cx| {
-                                    p.feed.ask(Job::Load(slot));
-                                    cx.notify();
+                                    p.state_job(Job::Load(slot), cx);
                                 }))
                             }),
                         key(slot, "Save", "Save state")
@@ -681,11 +679,16 @@ impl Panel {
 
     fn save_state(&mut self, slot: u8, cx: &mut Context<Self>) {
         self.asking = None;
+        self.state_job(Job::Save(slot), cx);
+    }
+
+    fn state_job(&mut self, job: Job, cx: &mut Context<Self>) {
         if self.running {
-            let why = "Not while recording: the Scope misses samples when it saves a state.";
+            let why =
+                "Not while recording: the Scope misses samples when it saves or loads a state.";
             self.note = (why.into(), true);
         } else {
-            self.feed.ask(Job::Save(slot));
+            self.feed.ask(job);
         }
         cx.notify();
     }

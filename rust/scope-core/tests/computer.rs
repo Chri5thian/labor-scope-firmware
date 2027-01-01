@@ -42,6 +42,8 @@ struct Scope {
     last: usize,
     /// The answer to this request comes too late.
     late: Option<usize>,
+    /// How often the computer waited for nothing.
+    waits: usize,
 }
 
 impl Scope {
@@ -65,6 +67,7 @@ impl Scope {
             sent: 0,
             last: usize::MAX,
             late: None,
+            waits: 0,
         };
         scope.run(60_000);
         scope
@@ -124,7 +127,11 @@ impl Read for Usb {
         let out = &mut scope.out;
         let count = to.len().min(64).min(out.len());
         out.drain(..count).zip(to).for_each(|(from, to)| *to = from);
-        if count == 0 { Err(io::ErrorKind::TimedOut.into()) } else { Ok(count) }
+        if count == 0 {
+            scope.waits += 1;
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(count)
     }
 }
 
@@ -307,6 +314,22 @@ fn a_late_answer_harms_nothing_after_it() {
             link.change(&parse("time=5").unwrap()).unwrap();
         }
     }
+}
+
+#[test]
+fn a_program_that_is_gone_leaves_no_recording_on() {
+    let usb = Usb::new(sines);
+    usb.link().start_recording().unwrap();
+    assert!(usb.0.borrow().app.stream.is_on());
+    let mut next = usb.link();
+    next.settings().unwrap();
+    assert!(!usb.0.borrow().app.stream.is_on());
+
+    // An empty state is no fault of the cable, so the next request need not wait.
+    let waits = usb.0.borrow().waits;
+    assert_eq!(next.load_state(1).unwrap_err().kind(), io::ErrorKind::NotFound);
+    next.settings().unwrap();
+    assert_eq!(usb.0.borrow().waits, waits);
 }
 
 #[test]

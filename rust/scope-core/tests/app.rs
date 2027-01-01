@@ -386,8 +386,10 @@ fn factory_reset_keeps_the_factory_calibration() {
         ("state_1", vec![5; 100]),
     ]));
     d.open(Screen::Settings);
+    d.settings(Request::Change(Setting::Brightness, 30));
     d.events(&[Event::Turn(7), Event::Click, Event::Turn(1), Event::Click]);
     assert_eq!(d.disk.restarts, 1);
+    d.wait(2500);
     let kept: Vec<_> = d.disk.files.into_iter().collect();
     assert_eq!(kept, [("factory_0".into(), vec![2; 180]), ("factory_2".into(), vec![3; 180])]);
 }
@@ -900,6 +902,82 @@ fn changes_of_the_computer_are_saved_once() {
     d.settings(Request::Change(Setting::Width, 512));
     d.wait(2100);
     assert_eq!(d.disk.writes, writes + 3);
+
+    // Also not when someone leaves the Settings screen.
+    d.open(Screen::Settings);
+    d.ask(Request::Record);
+    d.events(&[Event::Click, Event::Turn(1), Event::LongPress]);
+    d.wait(3000);
+    assert_eq!((d.screen(), d.disk.writes), (Screen::Menu, writes + 3));
+    d.ask(Request::StopRecording);
+    d.wait(2100);
+    assert_eq!((d.disk.writes, d.disk.files["settings"][4]), (writes + 4, 40));
+
+    // A program that is gone without a stop does not hold it up for ever.
+    d.ask(Request::Record);
+    d.settings(Request::Change(Setting::Brightness, 50));
+    d.samples(1001, [2048; 3]);
+    d.wait(2100);
+    assert_eq!((d.disk.writes, d.disk.files["settings"][4]), (writes + 5, 50));
+}
+
+#[test]
+fn the_computer_sets_the_width_that_the_scope_has_without_a_file() {
+    let mut d = Device::new(Disk::default());
+    assert_eq!(d.change(Setting::Width, 512), 512);
+    d.change(Setting::Brightness, 40);
+    d.wait(2100);
+    let mut next = Device::new(d.disk);
+    assert_eq!(next.settings(Request::Settings).get(Setting::Width), 512);
+}
+
+#[test]
+fn a_state_has_what_the_computer_just_set() {
+    let mut d = Device::new(Disk::default());
+    assert_eq!(d.change(Setting::SpectrumBlock, 4096), 4096);
+    d.settings(Request::SaveState(0));
+    d.change(Setting::SpectrumBlock, 256);
+    assert_eq!(d.settings(Request::LoadState(0)).get(Setting::SpectrumBlock), 4096);
+    d.change(Setting::SpectrumBlock, 256);
+    d.settings(Request::LoadState(0));
+    d.settings(Request::SaveState(1));
+    assert_eq!(d.disk.files["state_0"], d.disk.files["state_1"]);
+}
+
+#[test]
+fn a_screen_that_the_computer_opens_is_as_from_the_menu() {
+    let mut d = Device::new(Disk::default());
+    d.settings(Request::Change(Setting::Screen, Screen::Scope as i16));
+    d.change(Setting::Run, 0);
+    d.wait(40);
+    assert_eq!(d.frame().leds, Some((255, 0)));
+    d.settings(Request::Change(Setting::Screen, Screen::Voltmeter as i16));
+    let leds: Vec<_> = (0..4).filter_map(|_| d.frame().leds).collect();
+    assert_eq!(leds.last(), Some(&(0, 0)));
+
+    // The first step in the main menu turns its wheel.
+    d.settings(Request::Change(Setting::Screen, Screen::Lissajous as i16));
+    d.wait(40);
+    d.events(&[Event::LongPress]);
+    d.wait(1000);
+    let before = d.app.canvas.pixels;
+    d.events(&[Event::Turn(-1)]);
+    d.wait(1000);
+    assert!(d.app.canvas.pixels != before);
+}
+
+#[test]
+fn the_computer_wins_from_the_screen_saver() {
+    for frames in 0..10 {
+        let mut d = Device::new(Disk::default());
+        d.open(Screen::Scope);
+        d.settings(Request::Change(Setting::ScreenSaver, 1));
+        d.wait(9950);
+        (0..frames).for_each(|_| _ = d.frame());
+        d.settings(Request::Change(Setting::Screen, Screen::Scope as i16));
+        d.wait(60);
+        assert_eq!(d.screen(), Screen::Scope, "{frames}");
+    }
 }
 
 #[test]

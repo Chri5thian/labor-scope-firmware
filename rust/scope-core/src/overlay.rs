@@ -143,6 +143,8 @@ impl Overlay {
         // The factory's computer needs that screen.
         if self.current != Screen::Factory {
             self.question = None;
+            // Without the screen saver that would come in this frame.
+            self.depth = self.depth.min(self.entered);
             self.go(screen);
         }
         true

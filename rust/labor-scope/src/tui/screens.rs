@@ -345,9 +345,9 @@ pub fn spectrum(
         let level = |volts| format!("{:.1} dB", decibel(volts));
         let peak = peak(ch);
         let at_cursor = cursor.zip(meters).map(|(x, meters)| {
-            let amplitudes = meters.amplitudes(ch);
-            let bin = (hertz_at(x) / amplitudes.hertz).round() as usize;
-            volts(amplitudes.volts.get(bin).copied(), false, 2)
+            // The edges of the column of the Scope that it is in.
+            let [left, right] = [0.0, 1.0].map(|i| hertz_at(((x * 128.0).floor() + i) / 128.0));
+            volts(meters.amplitudes(ch).in_column(left, right), false, 2)
         });
         let line = cells(
             &(ch + 1).to_string(),

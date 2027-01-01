@@ -30,7 +30,7 @@ pub struct Amplitudes {
 
 impl Amplitudes {
     /// The frequency in hertz and the volts of the highest one, if it is more than noise. The
-    /// average, at 0 Hz, does not count.
+    /// average, at 0 Hz, does not count, and a tone below twice [`Self::hertz`] cannot be told from it.
     pub fn peak(&self) -> Option<(f64, f32)> {
         // The window spreads the average over the first two.
         let bins = self.volts.iter().copied().enumerate().skip(2);
@@ -41,9 +41,32 @@ impl Amplitudes {
         // Between the bins, from how much its neighbours have.
         let at = |i: usize| self.volts.get(i).copied().unwrap_or(0.0) as f64;
         let (before, top, after) = (at(i - 1), at(i), at(i + 1));
+        if i == 2 {
+            // The one before also has some of the average. This is the ratio that the window gives.
+            let part = (2.0 * after - top) / (after + top);
+            return (after >= 0.26 * top).then_some(((2.0 + part) * self.hertz, volts));
+        }
         let bend = before - 2.0 * top + after;
         let part = if bend < 0.0 { 0.5 * (before - after) / bend } else { 0.0 };
         Some(((i as f64 + part) * self.hertz, volts))
+    }
+}
+
+impl Amplitudes {
+    /// The volts at a frequency, also between two bins.
+    pub fn at(&self, hertz: f64) -> Option<f32> {
+        let at = hertz / self.hertz;
+        let first = *self.volts.get(at as usize)?;
+        let next = self.volts.get(at as usize + 1).unwrap_or(&first);
+        Some(first + (next - first) * at.fract() as f32)
+    }
+
+    /// What the Scope shows in one of its columns: the highest in it, or if it is narrower than a bin,
+    /// what there is at its left edge.
+    pub fn in_column(&self, left: f64, right: f64) -> Option<f32> {
+        let bins = [left, right].map(|hertz| (hertz / self.hertz).ceil() as usize);
+        let volts = self.volts.get(bins[0]..bins[1].min(self.volts.len())).unwrap_or_default();
+        volts.iter().copied().max_by(f32::total_cmp).or_else(|| self.at(left))
     }
 }
 
@@ -82,9 +105,10 @@ pub struct Meters {
     /// Samples so far, as far as that matters for the voltmeter.
     seen: usize,
     tuner: Tuner,
-    /// Samples since each channel last crossed zero upwards, as the tuner keeps its last note.
+    /// Samples since the last wave of each channel, as the tuner keeps its last note.
     silent: [u32; CHANNELS],
-    last: Frame,
+    /// Whether it was at -1 V or below since then. Only that makes it a wave for the tuner.
+    low: [bool; CHANNELS],
 }
 
 impl Meters {
@@ -100,7 +124,7 @@ impl Meters {
             seen: 0,
             tuner: Tuner::new(),
             silent: [u32::MAX; CHANNELS],
-            last: [0; CHANNELS],
+            low: [false; CHANNELS],
         };
         meters.voltmeter.reset = true;
         meters.set(settings);
@@ -143,10 +167,11 @@ impl Meters {
             });
             self.tuner.push(frame);
             for ch in 0..CHANNELS {
-                let crosses = self.last[ch] < 0 && frame[ch] >= 0;
-                self.silent[ch] = if crosses { 0 } else { self.silent[ch].saturating_add(1) };
+                self.low[ch] |= frame[ch] <= -1000;
+                let wave = self.low[ch] && frame[ch] >= 0;
+                self.low[ch] &= !wave;
+                self.silent[ch] = if wave { 0 } else { self.silent[ch].saturating_add(1) };
             }
-            self.last = frame;
             self.lissajous.push(frame);
             self.spectrum.push(frame);
             if self.spectrum.ready() {
@@ -276,6 +301,22 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_cursor_as_the_scope() {
+        let amplitudes = Amplitudes { volts: vec![0., 1., 3.], hertz: 100. };
+        assert_eq!([100., 150., 200.].map(|at| amplitudes.at(at)), [Some(1.), Some(2.), Some(3.)]);
+        assert_eq!((amplitudes.at(250.), amplitudes.at(300.)), (Some(3.), None));
+        assert_eq!(amplitudes.in_column(50., 250.), Some(3.));
+        assert_eq!(amplitudes.in_column(110., 190.), Some(1.2));
+        assert_eq!(amplitudes.in_column(900., 950.), None);
+
+        // Column 2 of 128 up to 24 kHz. Its left edge is 375 Hz, and the 440 Hz are in it.
+        let mut meters = Meters::new(&settings(&[(Setting::SpectrumBlock, 4096)]));
+        meters.add(&signal(1.0));
+        assert!(meters.amplitudes(0).in_column(375., 562.5).unwrap() > 4.);
+        assert!(meters.amplitudes(0).in_column(562.5, 750.).unwrap() < 0.1);
+    }
+
+    #[test]
     fn measures_volts_and_notes() {
         let mut meters = Meters::new(&settings(&[]));
         meters.add(&signal(1.0));
@@ -296,6 +337,37 @@ mod tests {
         // The note goes when the signal does.
         meters.add(&vec![[0; 3]; SAMPLE_RATE as usize]);
         assert_eq!(meters.note(0), None);
+        // Also when noise, or a wave that is too low, is left.
+        for height in [5.0, 900.0] {
+            meters.add(&signal(1.0));
+            assert!(meters.note(0).is_some());
+            let wave = |i: usize| (i as f64 * 0.03).sin() * height;
+            meters.add(&(0..100_000).map(|i| [wave(i) as i16, 0, 0]).collect::<Vec<_>>());
+            assert_eq!(meters.note(0), None, "{height}");
+        }
+    }
+
+    #[test]
+    fn low_tones_are_right_or_left_out() {
+        for (block, mean) in [(256, 0.0), (1024, 0.0), (1024, 3000.0), (4096, -2000.0)] {
+            let bin = SAMPLE_RATE / block as f64;
+            for tenths in 1..60 {
+                let hertz = bin * tenths as f64 / 10.0;
+                let wave =
+                    |i: usize| (i as f64 * hertz / SAMPLE_RATE * std::f64::consts::TAU).sin();
+                let volts = |i| (mean + 5000.0 * wave(i)) as i16;
+                let mut meters = Meters::new(&settings(&[(Setting::SpectrumBlock, block)]));
+                // The first block can be of another size.
+                meters.add(
+                    &(0..1024 + 2 * block as usize).map(|i| [volts(i); 3]).collect::<Vec<_>>(),
+                );
+                let found = meters.amplitudes(0).peak();
+                assert!(found.is_some() || tenths < 20, "{block}: {hertz} is not there");
+                if let Some((found, _)) = found {
+                    assert!((found - hertz).abs() < bin * 0.35, "{block}: {found} is {hertz}");
+                }
+            }
+        }
     }
 
     #[test]

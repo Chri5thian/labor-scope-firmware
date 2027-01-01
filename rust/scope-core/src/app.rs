@@ -277,7 +277,10 @@ impl App {
     pub fn event(&mut self, event: Option<Event>, files: &mut impl Files, time: u32) {
         let event = match self.overlay.event(event, time) {
             Route::Screen(event) => event,
-            Route::FactoryReset => return factory_reset(files),
+            Route::FactoryReset => {
+                self.unsaved = None;
+                return factory_reset(files);
+            }
             Route::Done => return,
         };
         let (ui, ac) = (&mut self.ui, &mut self.input.ac);
@@ -336,13 +339,15 @@ impl App {
         self.ui.update(time);
         self.menu.update(time);
         self.settings_view.update(time);
-        if self.to_open.is_some_and(|screen| self.overlay.open(screen, time)) {
-            self.to_open = None;
-        }
+        let opened = self.to_open.is_some_and(|screen| self.overlay.open(screen, time));
         let mut leds = self.change_screens(files, time);
-        // Not for every step of a knob. A recording must not miss samples for it.
-        let quiet = !self.stream.is_on() || self.watched;
-        if quiet && self.unsaved.is_some_and(|since| time.wrapping_sub(since) > 2000) {
+        if opened {
+            self.to_open = None;
+            // Some screens count on the main menu for this.
+            leds = Some((0, 0));
+        }
+        // Not for every step of a knob.
+        if self.may_save() && self.unsaved.is_some_and(|since| time.wrapping_sub(since) > 2000) {
             self.unsaved = None;
             save_settings(&self.settings, files);
         }
@@ -388,9 +393,15 @@ impl App {
         Outputs { leds, contrast: self.overlay.rest(&self.settings, time) }
     }
 
+    /// A recording must not miss samples because of a file, unless it already does.
+    fn may_save(&self) -> bool {
+        !self.stream.is_on() || self.watched || self.stream.is_full()
+    }
+
     /// Opens and closes screens. Returns the LEDs if that changes them.
     fn change_screens(&mut self, files: &mut impl Files, time: u32) -> Option<(u8, u8)> {
         let mut leds = None;
+        let may_save = self.may_save();
         self.overlay.update(|change| match change {
             Change::Enter(Screen::Welcome) => self.opened = time,
             Change::Enter(Screen::Scope) => ScopeView::enter(&mut self.ui),
@@ -406,6 +417,7 @@ impl App {
                 leds = Some((0, 0));
             }
             Change::Enter(Screen::Calibration) => self.calibration_view.enter(&mut self.averager),
+            Change::Leave(Screen::Settings) if !may_save => self.unsaved = Some(time),
             Change::Leave(Screen::Settings) => {
                 self.unsaved = None;
                 save_settings(&self.settings, files);
@@ -487,7 +499,7 @@ impl App {
 
     /// Opens a screen for the computer, in the next frames.
     fn open(&mut self, screen: Screen) {
-        self.menu.open(screen);
+        self.menu.point_at(screen);
         self.to_open = Some(screen);
     }
 
@@ -548,11 +560,16 @@ impl App {
                 // A finished screen still belongs to the old settings.
                 self.update();
                 self.change(setting, value, time);
+                if setting == Setting::SpectrumBlock {
+                    // Otherwise only the Spectrum screen does this, and a saved state misses it.
+                    self.spectrum.use_size();
+                }
                 self.asked_settings = true;
             }
             Some(UsbRequest::LoadState(slot)) => {
                 self.update();
                 if let Some(screen) = self.load_state(STATE[slot as usize], files) {
+                    self.spectrum.use_size();
                     self.open(screen);
                     self.overlay.show("Loaded", 1000, time);
                 }

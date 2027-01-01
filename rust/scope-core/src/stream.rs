@@ -52,6 +52,11 @@ impl Stream {
         self.on
     }
 
+    /// Whether it misses samples, as the computer does not fetch them, or is gone.
+    pub fn is_full(&self) -> bool {
+        self.lost > 0
+    }
+
     /// The Scope did not sample for a while. A second one before the first is fetched does not count.
     pub fn gap(&mut self) {
         self.until_gap.get_or_insert(self.len);
