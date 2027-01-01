@@ -258,6 +258,20 @@ fn no_frequency_without_periods() {
     assert_eq!(frequency(&noise), None, "noise of 40 mV");
 }
 
+/// As on a real Scope at Width x1, which puts the trigger in the middle of the picture.
+#[test]
+fn two_waves_are_enough_for_a_frequency() {
+    let setup = Setup { width: 128, ..Setup::default() };
+    for hertz in [793.0, 850.0, 1000.0, 1200.0] {
+        let trace = parse(&picture(|_, _, i| {
+            let wave = ((i as f64 - 64.0) * hertz / SAMPLE_RATE + 0.75).rem_euclid(1.0);
+            if i < 128 { ((wave - 0.5).abs() * 20_000.0 - 5000.0) as i16 } else { 0 }
+        }));
+        let found = Measured::new(&trace, 0, &setup).frequency.expect("a frequency");
+        assert!((found - hertz).abs() < hertz * 0.005, "{hertz}: {found}");
+    }
+}
+
 /// While the Scope draws column by column, the old picture is still there at the right.
 #[test]
 fn a_jump_is_no_period() {

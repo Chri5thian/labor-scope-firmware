@@ -102,7 +102,8 @@ with a Scope yet.
 
 ### In the window
 
-Turn a knob by dragging, scrolling or with the arrow keys. Click a channel to show or hide it. Keys:
+Turn a knob by dragging, scrolling or with the arrow keys. Click it with the right mouse button to
+reset it or to type a value. Click a channel to show or hide it. Keys:
 R record, S save the picture, H hold, O overlay, 1 to 3 channels.
 
 With firmware version 5, R records all channels without gaps, to a `.wav` file and to the screen, for

@@ -32,7 +32,7 @@ use crate::{
     cli::{Connection, volts},
     link::Batch,
     record::{Recorded, Taped, clipped, save},
-    settings::Setting,
+    settings::{self, Setting},
     timeline::Timeline,
     trace::{CHANNELS, Measured, RANGES, SAMPLE_RATE, Setup, Trace, WIDTHS},
 };
@@ -129,6 +129,39 @@ impl Knob {
         }
     }
 
+    /// Where a Scope without saved settings starts.
+    fn start(self, width: i16) -> i16 {
+        match self {
+            Self::Range(_) | Self::Offset(_) | Self::Level => 0,
+            Self::Time => TIMES[0],
+            Self::Position => width / 2,
+        }
+    }
+
+    /// What can be typed.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Range(_) => "5, 4, 3, 2 or 1 V, or 500, 200 or 100 mV",
+            Self::Offset(_) | Self::Level => "-20 to 20 V, or with mV behind it",
+            Self::Time => "1 to 2000 ms. With Fine Time off the Scope takes the next longer step.",
+            Self::Position => "0 to 100 %",
+        }
+    }
+
+    /// The value that someone typed, if it is one that this knob can have.
+    fn typed(self, text: &str, width: i16) -> Option<i16> {
+        let text = text.replace(',', ".");
+        if self == Self::Position {
+            let percent = text.trim().trim_end_matches('%').trim().parse::<f32>().ok()?;
+            return (0. ..=100.)
+                .contains(&percent)
+                .then(|| (percent / 100. * width as f32).round() as i16);
+        }
+        let change = format!("{}={text}", settings::name(self.setting()));
+        let (_, value) = *settings::parse(&change).ok()?.first()?;
+        (self != Self::Time || (1..=2000).contains(&value)).then_some(value)
+    }
+
     fn text(self, value: i16, width: i16) -> String {
         match self {
             Self::Range(_) => range_text(RANGES[(value as usize).min(RANGES.len() - 1)]),
@@ -144,6 +177,17 @@ impl Knob {
 
 fn range_text(range: f32) -> String {
     if range < 1.0 { format!("{:.0} mV", range * 1000.0) } else { format!("{range:.0} V") }
+}
+
+/// Opens with the right mouse button on a knob.
+struct Menu {
+    knob: Knob,
+    name: SharedString,
+    at: Point<Pixels>,
+    /// What has been typed so far, once that was chosen.
+    typed: Option<String>,
+    /// It was not a possible value.
+    wrong: bool,
 }
 
 /// What the mouse holds while its left button is down.
@@ -196,6 +240,7 @@ pub struct Panel {
     plot: Rc<Cell<Bounds<Pixels>>>,
     mouse: Option<Point<Pixels>>,
     drag: Option<Drag>,
+    menu: Option<Menu>,
     /// When the controls themselves last scrolled.
     controls_scrolled: Option<Instant>,
     /// Jobs that write a file have a copy of the sender, so receiving ends when all are done.
@@ -254,6 +299,7 @@ impl Panel {
             plot: Rc::default(),
             mouse: None,
             drag: None,
+            menu: None,
             scrolled: None,
             controls_scrolled: None,
             saving: (Some(busy), saved),
@@ -385,6 +431,43 @@ impl Panel {
         if new != value {
             self.set(setting, new, cx);
         }
+    }
+
+    /// Takes what was typed, or says that it is not possible.
+    fn enter_typed(&mut self, cx: &mut Context<Self>) {
+        let width = self.value(&self.feed.state(), Setting::Width);
+        let Some(menu) = &mut self.menu else { return };
+        match menu.knob.typed(menu.typed.as_deref().unwrap_or_default(), width) {
+            Some(value) => {
+                let setting = menu.knob.setting();
+                self.menu = None;
+                self.set(setting, value, cx);
+            }
+            None => menu.wrong = true,
+        }
+        cx.notify();
+    }
+
+    fn menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(menu) = &mut self.menu else { return };
+        match event.keystroke.key.as_str() {
+            "escape" => self.menu = None,
+            "enter" if menu.typed.is_some() => return self.enter_typed(cx),
+            "enter" => menu.typed = Some(String::new()),
+            "backspace" => {
+                menu.wrong = false;
+                menu.typed.as_mut().map(String::pop);
+            }
+            _ => {
+                let typed = event.keystroke.key_char.as_deref().unwrap_or_default();
+                let now = menu.typed.as_ref().map_or(0, String::len);
+                if !typed.is_empty() && !typed.contains(char::is_control) && now < 12 {
+                    menu.wrong = false;
+                    menu.typed.get_or_insert_default().push_str(typed);
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn scroll(&mut self, knob: Knob, event: &ScrollEvent, cx: &mut Context<Self>) {
@@ -571,6 +654,9 @@ impl Panel {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() {
+            return self.menu_key(event, cx);
+        }
         let shift = event.keystroke.modifiers.shift;
         match event.keystroke.key.as_str() {
             "tab" if shift => window.focus_prev(cx),
@@ -624,6 +710,7 @@ impl Panel {
         let width = self.value(state, Setting::Width);
         let value = self.value(state, knob.setting());
         let (turned, text) = (knob.place(value, width).clamp(0., 1.), knob.text(value, width));
+        let menu_name = SharedString::from(name.clone());
         let panel = cx.entity().downgrade();
         let step = |by| {
             let panel = panel.clone();
@@ -656,6 +743,16 @@ impl Panel {
                     panel.drag = Some(Drag::Knob { knob, from: event.position.y, turned: 0 });
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |panel, event: &MouseDownEvent, window, cx| {
+                    let (name, at) = (menu_name.clone(), event.position);
+                    panel.menu = Some(Menu { knob, name, at, typed: None, wrong: false });
+                    // So that what is typed goes to the menu, and not to a knob.
+                    window.focus(&panel.focus, cx);
+                    cx.notify();
+                }),
+            )
             .on_scroll(cx.listener(move |panel, event: &ScrollEvent, _, cx| {
                 // Not when it slides under the mouse while the controls scroll.
                 let scrolling = |at: Instant| at.elapsed() < Duration::from_millis(400);
@@ -686,6 +783,119 @@ impl Panel {
                 Knob::Position => parts::knob(turned, 0.5, 30., 0, rgb(PRINT).into()),
             })
             .child(print(text, if knob == Knob::Time { 15. } else { 13. }).mt(px(-4.)))
+    }
+
+    /// The menu of a knob, and behind it what closes it again.
+    fn knob_menu(
+        &self,
+        state: &State,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let menu = self.menu.as_ref()?;
+        let (knob, width) = (menu.knob, self.value(state, Setting::Width));
+        let start = knob.start(width);
+        let now = knob.text(self.value(state, knob.setting()), width);
+        let item = |id: &'static str, text: String| {
+            button(id, text.clone(), None)
+                .px(px(9.))
+                .py(px(5.))
+                .rounded(px(5.))
+                .hover(|s| s.bg(rgb(GROOVE)))
+                .child(text)
+        };
+        let content = match &menu.typed {
+            None => div()
+                .flex()
+                .flex_col()
+                .child(item("reset", format!("Reset to {}", knob.text(start, width))).on_click(
+                    cx.listener(move |panel, _, window, cx| {
+                        panel.menu = None;
+                        window.focus(&panel.focus, cx);
+                        panel.set(knob.setting(), start, cx);
+                    }),
+                ))
+                .child(item("type", "Type a value".into()).on_click(cx.listener(
+                    |panel, _, window, cx| {
+                        // The button had it, and is gone now.
+                        window.focus(&panel.focus, cx);
+                        if let Some(menu) = &mut panel.menu {
+                            menu.typed = Some(String::new());
+                        }
+                        cx.notify();
+                    },
+                ))),
+            Some(typed) => {
+                let edge = if menu.wrong { ORANGE } else { FAINT };
+                let caret = div().w(px(1.)).h(px(15.)).bg(rgb(PRINT));
+                let old = typed.is_empty().then(|| div().text_color(rgb(FAINT)).child(now));
+                let hint = if menu.wrong {
+                    format!("Not possible. {}", knob.hint())
+                } else {
+                    knob.hint().into()
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .px(px(9.))
+                    .pb(px(6.))
+                    .child(
+                        said("typed", format!("New value: {typed}"))
+                            .flex()
+                            .items_center()
+                            .h(px(28.))
+                            .px(px(8.))
+                            .rounded(px(5.))
+                            .border_1()
+                            .border_color(rgb(edge))
+                            .bg(rgb(SHADE))
+                            .text_size(px(14.))
+                            .child(typed.clone())
+                            .child(caret)
+                            .children(old),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(if menu.wrong { ORANGE } else { FAINT }))
+                            .child(gpui::text!(id = "hint", hint)),
+                    )
+            }
+        };
+        const WIDE: f32 = 232.;
+        let room = window.viewport_size() - size(px(WIDE + 12.), px(150.));
+        let at = point(menu.at.x.min(room.width), menu.at.y.min(room.height));
+        let close =
+            |panel: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+                panel.menu = None;
+                cx.notify();
+            };
+        let behind = div()
+            .id("behind the menu")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(close))
+            .on_mouse_down(MouseButton::Right, cx.listener(close));
+        let sheet = div()
+            .id("menu")
+            .occlude()
+            .absolute()
+            .left(at.x)
+            .top(at.y)
+            .w(px(WIDE))
+            .p(px(5.))
+            .flex()
+            .flex_col()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(GROOVE))
+            .bg(rgb(0x222a31))
+            .text_size(px(13.))
+            .child(print(menu.name.clone(), 12.).px(px(9.)).py(px(4.)).text_color(rgb(FAINT)))
+            .child(content);
+        Some(div().absolute().inset_0().child(behind).child(sheet))
     }
 
     /// A row of choices with a mark at the active one, like a switch.
@@ -1319,7 +1529,8 @@ impl Render for Panel {
             .flex()
             .flex_col()
             .child(self.title_bar(&state, window, cx))
-            .child(body);
+            .child(body)
+            .children(self.knob_menu(&state, window, cx));
         frame::around(root, window)
     }
 }
@@ -1558,6 +1769,38 @@ mod tests {
             (text(Knob::Time, 1999), text(Knob::Position, 256)),
             ("1999 ms".into(), "50%".into())
         );
+    }
+
+    #[test]
+    fn takes_only_values_that_the_knob_can_have() {
+        let typed = |knob: Knob, text| knob.typed(text, 512);
+        assert_eq!(typed(Knob::Offset(0), "1.25"), Some(1250));
+        assert_eq!(typed(Knob::Offset(0), " -1,5 V "), Some(-1500), "also with a comma");
+        assert_eq!(typed(Knob::Level, "300 mV"), Some(300));
+        assert_eq!(typed(Knob::Range(2), "0.5"), Some(5));
+        assert_eq!(typed(Knob::Range(2), "200mv"), Some(6));
+        assert_eq!(typed(Knob::Time, "50 ms"), Some(50));
+        assert_eq!(typed(Knob::Time, "2s"), Some(2000));
+        assert_eq!(typed(Knob::Position, "25%"), Some(128));
+        assert_eq!(Knob::Position.typed("100", 128), Some(128));
+        for (knob, wrong) in [
+            (Knob::Offset(0), "20.1"),
+            (Knob::Offset(0), "nan"),
+            (Knob::Level, ""),
+            (Knob::Range(0), "7"),
+            (Knob::Time, "0"),
+            (Knob::Time, "2001"),
+            (Knob::Time, "1.5"),
+            (Knob::Position, "101"),
+            (Knob::Position, "-1"),
+            (Knob::Position, "abc"),
+        ] {
+            assert_eq!(typed(knob, wrong), None, "{knob:?} {wrong}");
+        }
+        for knob in [Knob::Range(0), Knob::Offset(1), Knob::Time, Knob::Level, Knob::Position] {
+            let start = knob.start(256);
+            assert_eq!(knob.typed(&knob.text(start, 256), 256), Some(start), "{knob:?}");
+        }
     }
 
     #[test]

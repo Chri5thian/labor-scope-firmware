@@ -225,26 +225,29 @@ impl Measured {
     }
 }
 
-/// Counts rising crossings of the middle. A crossing only counts after the signal was in its
-/// lowest quarter, so noise does not add any. A picture that is drawn column by column has a jump
-/// where the new part ends, so a period that differs from most others does not count.
+/// Measures between crossings of the middle, both upwards and downwards, so that two waves are
+/// enough. One only counts after the signal was in the quarter on the other side, so noise does not
+/// add any. A picture that is drawn column by column has a jump where the new part ends, so a period
+/// that differs from most others does not count.
 fn periods_per_column(values: &[f64]) -> Option<f64> {
     let (low, high) = values.iter().fold((f64::MAX, f64::MIN), |(l, h), &v| (l.min(v), h.max(v)));
     if high - low < NOISE {
         return None;
     }
-    let (middle, quarter) = ((low + high) / 2.0, low + (high - low) / 4.0);
-    let mut armed = false;
-    let mut crossings = Vec::new();
-    for (i, pair) in values.windows(2).enumerate() {
-        armed |= pair[0] < quarter;
-        if armed && pair[1] >= middle {
-            let part = ((middle - pair[0]) / (pair[1] - pair[0])).clamp(0.0, 1.0);
-            crossings.push(i as f64 + part);
-            armed = false;
+    let (middle, quarter) = ((low + high) / 2.0, (high - low) / 4.0);
+    let mut periods = Vec::new();
+    for up in [1.0, -1.0] {
+        let (mut armed, mut last) = (false, None);
+        for (i, pair) in values.windows(2).enumerate() {
+            let [from, to] = [pair[0], pair[1]].map(|value| (value - middle) * up);
+            armed |= from < -quarter;
+            if armed && to >= 0.0 {
+                let at = i as f64 + (-from / (to - from)).clamp(0.0, 1.0);
+                periods.extend(last.replace(at).map(|last| at - last));
+                armed = false;
+            }
         }
     }
-    let mut periods: Vec<_> = crossings.windows(2).map(|pair| pair[1] - pair[0]).collect();
     periods.sort_by(f64::total_cmp);
     let (count, usual) = (periods.len(), *periods.get(periods.len() / 2)?);
     periods.retain(|period| (period - usual).abs() < usual / 10.0);
