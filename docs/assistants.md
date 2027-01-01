@@ -1,7 +1,8 @@
 # Connect an AI assistant
 
-With the MCP server an assistant can read, set and record the Labor Scope, and it gets a guide to the Labor. It
-runs on your own computer, and the assistant starts it by itself: you only tell it once which command that is.
+MCP is a way to give an AI assistant extra tools. With the MCP server of `labor-scope` an assistant can read, set and
+record the Labor Scope, and it gets a guide to the Labor. It runs on your own computer, and the assistant starts it by
+itself: you only tell it once which command that is. [The MCP server](mcp.md) has the list of what it can do.
 
 What the assistant measures goes to the company behind it, like everything else you show it.
 
@@ -17,7 +18,8 @@ If an assistant cannot find `labor-scope`, give it the whole path. `where.exe la
 folder `~/.local/bin`. On a Mac with the app it is `/Applications/Labor Scope.app/Contents/MacOS/labor-scope`.
 In a JSON file on Windows, write each `\` twice.
 
-To try it without a Scope, put `--demo` after `mcp`.
+To try it without a Scope, put `--demo` after `mcp`. Then every question starts anew: a setting that the assistant
+changed, or a state that it saved, is forgotten at the next one.
 
 ## With one command
 
@@ -127,19 +129,21 @@ wiring, and ask me what is connected.
 - "Help me build a low-pass filter on the breadboard, and measure whether it works."
 - "My potentiometer on the lower board does nothing. What can be wrong?"
 - "Which note does my oscillator play, and is it in tune?"
+- "Save these settings in state 2, and record 10 seconds to my Desktop."
 
 In assistants that show the prompts of a server, as `/` in Claude Code, `help-me-with-the-labor` starts such a
-talk.
+talk. You can fill in what you want to do, such as "build a filter".
 
-An assistant can be wrong. Check its wiring yourself before you switch on the power, above all with +12 V and
--12 V.
+An assistant does not see your breadboard, cannot turn a knob of the Labor, and can be wrong. Switch the Labor off before
+you change a circuit, and check the wiring yourself before you switch it on, above all with +12 V and -12 V.
 
 ## If it does not work
 
 - **Not connected, or "command not found":** use the whole path, as above, and start the assistant again.
 - **"No Labor Scope found", or the port is in use:** is the USB cable in, and is the window or the
   terminal view still open?
-- **It says that version 2 is needed:** with the original firmware an assistant can only read the scope screen.
+- **It says that version 2 is needed:** with the original firmware an assistant can only read the scope screen, and you
+  have to [tell it how the Scope is set](mcp.md#good-to-know).
 
 This page follows what the makers wrote at the end of 2026. The commands were tried with Claude Code, Codex,
 Gemini CLI, Antigravity, Vibe and Copilot on Windows; the apps were not.

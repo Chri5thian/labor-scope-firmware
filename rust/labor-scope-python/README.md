@@ -3,6 +3,9 @@
 Reads and records the three channels of a Labor Scope over USB, and changes its settings. Needs
 Python 3.10 or later and, to build it, Rust.
 
+**New to this? [docs/python.md](../../docs/python.md)** tells step by step how to install it and try it without a Scope, and
+explains every function, setting and error. There are small programs to start from in [examples](examples).
+
 ```python
 from labor_scope import Scope, find
 
@@ -49,3 +52,10 @@ picture = scope.read(range=("5V", "500mV", "1V"), offset=0, time=10, width=256)
     uv run pytest                            # uses made-up signals, no Scope
     uv run ruff check && uv run ruff format --check
     uv run maturin build --release           # a wheel, in target/wheels
+
+- This needs [uv](https://docs.astral.sh/uv/) and Rust. `uv run` builds the library again after a change in the Rust code.
+- `src/lib.rs` is the library. What talks to the Scope is in [`rust/labor-scope`](../labor-scope).
+- `labor_scope.pyi` has the types and help texts for editors. A test checks that they are the same as in `src/lib.rs`, so
+  change both.
+- On Linux the tests also use a stand-in for the Scope on a made-up serial port, for the original firmware, missing
+  samples and a Scope that stops answering.

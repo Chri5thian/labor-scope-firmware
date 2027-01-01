@@ -17,25 +17,25 @@ the original firmware, and without a Scope, with made-up signals.
 | Window | See, measure and record the three channels with the mouse | Any. All screens: version 2 | [docs/window.md](docs/window.md) |
 | Terminal view | The same live view in a terminal | Any. Screens, settings and recording: version 2 | [docs/terminal.md](docs/terminal.md) |
 | Command line | One task at a time, also in scripts | Any for pictures. The rest: version 2 | [docs/command-line.md](docs/command-line.md) |
-| MCP server | Lets an AI assistant measure with the Scope and help with the Labor | Any for pictures. The rest: version 2 | [docs/mcp.md](docs/mcp.md) |
-| Python library | Your own measurements in Python | Any for pictures. The rest: version 2 | [rust/labor-scope-python](rust/labor-scope-python/README.md) |
+| MCP server | Lets an AI assistant measure with the Scope and help with the Labor | Any for pictures. The rest: version 2 | [docs/assistants.md](docs/assistants.md) to connect it, [docs/mcp.md](docs/mcp.md) for what it can do |
+| Python library | Your own measurements in Python | Any for pictures. The rest: version 2 | [docs/python.md](docs/python.md) |
 | Firmware version 2 | Lets the computer show and control all screens, and get every sample | It replaces the original | [On the Scope](#on-the-scope) |
 | Firmware version 1 | Stays close to the original | It replaces the original | [Two lines of firmware](#two-lines-of-firmware) |
 
-The first four are one program, `labor-scope`, for Windows, Linux and macOS.
+The first four are one program, `labor-scope`, for Windows, Linux and macOS. The Python library is installed
+separately.
 
 Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Quick start
 
-1. **Get the program.** [Download it](#downloads), or [build it yourself](#build-it-yourself).
-2. **Try it without a Scope.** Open a terminal in the folder of the program and type this. It opens the
-   window with made-up signals.
+1. **Install the program.** [docs/install.md](docs/install.md) has the steps for Windows, macOS and Linux, with an
+   installer or with one command in a terminal. There is no published release yet, so for now you
+   [take the files from GitHub's build](docs/install.md#before-there-is-a-release).
+2. **Try it without a Scope.** On Windows open "Labor Scope (demo)" in the Start menu. Or open a new terminal and
+   type this. It opens the window with made-up signals:
 
-   | System | Type |
-   |---|---|
-   | Windows | `.\labor-scope.exe --demo` |
-   | Linux, macOS | `./labor-scope --demo` |
+       labor-scope --demo
 
 3. **Connect the Scope** to the computer with a USB cable, and switch it on. This shows whether the
    computer finds it. The name of the port is different on each computer.
@@ -45,12 +45,13 @@ Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md).
    COM7
    ```
 
-4. **Open the window:** start `labor-scope` without anything behind it. On Windows a double click also does.
+4. **Open the window:** open Labor Scope like any other program, or type `labor-scope` without anything behind it.
 5. **With the original firmware:** open the scope screen on the Scope, and turn the knobs Range, Offset and
    Time in the window to what the Scope has. That firmware does not send its settings, so otherwise the
    volts and times are wrong.
 
-The pages in `docs` write `labor-scope` for short. Type it as in step 2 if your system cannot find it.
+If you unpacked the program instead of installing it, or dragged it to Applications on a Mac, a terminal does not know
+`labor-scope`. Then [say where it is](docs/troubleshooting.md#the-terminal-does-not-know-labor-scope).
 
 ## On the computer
 
@@ -96,46 +97,27 @@ run on a Mac with a Scope yet.
 
 ### Downloads
 
-GitHub builds the programs with every push.
+[docs/install.md](docs/install.md) tells which file you need, how to install it and how to remove it.
 
-1. Open [Actions](https://github.com/Chri5thian/labor-scope-firmware/actions) and choose the newest green
-   run. This needs a GitHub account.
-2. Take the file for your system under Artifacts:
-
-   | File | For |
-   |---|---|
-   | `program-windows-x64` | Windows |
-   | `program-macos` | macOS, both Apple silicon and Intel |
-   | `program-linux-x64`, `program-linux-arm64` | Linux |
-   | `python-...` | the Python library |
-
-3. Unpack it. A `program` has another packed file in it: unpack that too.
-4. Start the program:
-   - Windows: `labor-scope.exe`. Windows may warn that it does not know the program.
-   - macOS: the program is not signed, so macOS refuses it at first. Once, in its folder:
-     `xattr -d com.apple.quarantine labor-scope`.
-   - Linux: `labor-scope` needs a desktop with the libraries `libxcb1`, `libxkbcommon0` and
-     `libxkbcommon-x11-0`. `labor-scope-terminal` does not need them and has everything but the window.
-
-A version with a tag is also under
-[Releases](https://github.com/Chri5thian/labor-scope-firmware/releases), once it is published there.
+- GitHub builds the programs with every push. Open the newest green run under
+  [Actions](https://github.com/Chri5thian/labor-scope-firmware/actions), and take the file for your system under
+  Artifacts (this needs a GitHub account).
+- A version with a tag is also under [Releases](https://github.com/Chri5thian/labor-scope-firmware/releases), once it
+  is published there.
+- The programs are not signed. Windows warns that it does not know them, and macOS refuses them the first time:
+  see [Windows](docs/install.md#windows) and [macOS](docs/install.md#macos).
 
 ### Build it yourself
 
-With [Rust](https://rustup.rs):
+With [Rust](https://rustup.rs), to try it without installing:
 
     git clone https://github.com/Chri5thian/labor-scope-firmware
     cd labor-scope-firmware/rust/labor-scope
     cargo run --release -- --demo
 
-What you type behind `--` goes to the program, such as `cargo run --release -- measure --demo`. The
-finished program is in `target/release`.
-
-- On a Mac the window needs Xcode with its Metal toolchain: the command line tools alone cannot compile its
-  graphics.
-- On Linux the window needs the development files of Wayland, xkbcommon (with its X11 part), XCB and
-  fontconfig; `.github/workflows/ci.yml` has the names for Ubuntu.
-- `cargo build --release --no-default-features` builds the program without the window.
+What you type behind `--` goes to the program, such as `cargo run --release -- measure --demo`. The finished program is
+in `target/release`. [docs/install.md](docs/install.md#build-it-yourself) has what your system needs for this, and how to
+install it.
 
 ## Two lines of firmware
 

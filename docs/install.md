@@ -1,7 +1,7 @@
 # Install the program
 
 This installs the computer program: the window, the terminal view, the command line and the MCP server. It
-changes nothing on the Scope. For Python, see the [library](../rust/labor-scope-python/README.md).
+changes nothing on the Scope. For Python, see the [library](python.md#install).
 
 **There is no published release yet.** Until there is one, the links and the one-line commands below do not
 work: take the same files from the [pipeline](#before-there-is-a-release), or
@@ -31,7 +31,7 @@ Or in PowerShell, which does the same without questions:
 irm https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.ps1 | iex
 ```
 
-After that `labor-scope` works in a new terminal. To remove it: Settings, Apps, Labor Scope.
+Either way, `labor-scope` works in a new terminal. To remove it: Settings, Apps, Labor Scope.
 
 ## macOS
 
@@ -39,7 +39,7 @@ After that `labor-scope` works in a new terminal. To remove it: Settings, Apps, 
 2. Open it. macOS refuses that the first time. Go to System Settings, Privacy & Security, and choose "Open
    Anyway" at the bottom.
 
-For the command line, or if you like the terminal better:
+For `labor-scope` in a terminal, or instead of the app:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.sh | sh
@@ -66,8 +66,9 @@ curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/mai
 ```
 
 That one does not touch the system, so you may have to add yourself to the group that owns the port, mostly
-`dialout` (`sudo usermod -aG dialout $USER`, then log in again). Without the libraries of a desktop it
-installs the version without the window. To remove it: `rm ~/.local/bin/labor-scope`.
+`dialout` (`sudo usermod -aG dialout $USER`, then log in again). The window needs a desktop with the libraries
+`libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0`. Without them it installs the version without the window, also
+as `labor-scope`. To remove it: `rm ~/.local/bin/labor-scope`.
 
 ## About the one-line commands
 
@@ -80,6 +81,8 @@ curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/mai
     | LABOR_SCOPE_VERSION=v2.0 LABOR_SCOPE_DIR=~/bin sh
 ```
 
+On Windows you can only choose the version: type `$env:LABOR_SCOPE_VERSION = 'v2.0'` first.
+
 ## Is it working?
 
 ```sh
@@ -88,6 +91,10 @@ labor-scope measure --demo    # numbers of made-up signals
 labor-scope --demo            # the window with made-up signals
 labor-scope list              # the connected Scopes
 ```
+
+If the terminal does not know `labor-scope`, or the Scope is not found, see
+[When something does not work](troubleshooting.md). Otherwise go on with [the window](window.md),
+[the terminal view](terminal.md), [the command line](command-line.md) or [an AI assistant](assistants.md).
 
 ## Before there is a release
 
@@ -99,7 +106,8 @@ GitHub builds all these files with every change. This needs a GitHub account:
    `program-linux-arm64`.
 3. Unpack it. The installer is in it, and the program itself in a `.zip` or `.tar.gz`, which also works
    without installing. On a Mac that one needs this first, in its folder:
-   `xattr -d com.apple.quarantine labor-scope`.
+   `xattr -d com.apple.quarantine labor-scope`. The one for Linux also has `labor-scope-terminal`, the version without
+   the window, which does not need the libraries of a desktop.
 
 ## Build it yourself
 

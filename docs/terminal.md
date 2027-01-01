@@ -8,7 +8,8 @@ computer without a desktop.
     labor-scope watch --demo      # with made-up signals, without a Scope
     labor-scope watch             # with a connected Scope
 
-On a Linux without a desktop, use `labor-scope-terminal watch`. It is in the same download.
+No program yet? [Install it](install.md). On a Linux without a desktop take the command with `curl` there: it installs the
+version without the window. In the packed file that one is called `labor-scope-terminal`.
 
 Close it with Q. Make the terminal at least 90 columns wide to see all settings at once, and 18 rows high
 for the table with values. In a smaller one the chosen setting is in a line at the bottom.
@@ -39,7 +40,7 @@ The bottom line shows the keys of the screen that is open.
 | up, down | choose a setting |
 | left, right | change it, also on the Scope |
 | space | stop or run the Scope, on Scope, Lissajous and Spectrum |
-| 1, 2, 3 | show or hide a channel. On Tuner: choose the channel |
+| 1, 2, 3 | show or hide a channel, on Scope, Spectrum and Voltmeter. On Tuner: choose the channel |
 | X | on Voltmeter: start the lowest and highest again |
 | R | start or end a recording |
 | Q, Esc, Ctrl+C | close |
@@ -52,7 +53,7 @@ On the screen State:
 | Enter, or L | take the settings from it |
 | S | save the settings in it. If there is something in it, press Y to replace that |
 
-You cannot save a state during a recording.
+You cannot save or load a state during a recording.
 
 ## Recording
 

@@ -7,8 +7,8 @@ Each command does one task and ends. That is useful for a quick look, and for sc
 Every example on this page also works with `--demo`, without a Scope: the signals are made up. Each command
 then starts anew, so a setting that you changed or a state that you saved is forgotten at the next one.
 
-On Windows type `.\labor-scope.exe` and on Linux and macOS `./labor-scope`, in the folder of the program. See
-[Quick start](../README.md#quick-start) if you do not have it yet.
+If you do not have the program yet: [install it](install.md). If the terminal does not know `labor-scope`, see
+[here](troubleshooting.md#the-terminal-does-not-know-labor-scope).
 
 ## All commands
 
@@ -132,7 +132,7 @@ None of these replaces a file, unless you add `--overwrite`:
 ### save
 
 Saves the picture that the Scope shows now. A name that ends in `.wav` gives a WAV file, every other name a CSV
-file.
+file, whatever it ends in. This also counts for `record`.
 
     > labor-scope save picture.csv --demo
     Saved picture.csv
@@ -152,8 +152,9 @@ file.
   be a `.wav` file. At slow Time settings (500 ms and up, or as set by "Trig Off T") the Scope draws column by
   column over its last picture. The recording then has each picture once, when it is full.
 
-If the computer was too busy, or the Scope was saving its settings, samples can be missing. The command says so
-at the end. What was recorded so far is written every second, so you lose little if something goes wrong.
+If the computer was too busy, or the Scope was busy with a file, samples can be missing. The command says so at the
+end, see [Samples are missing](troubleshooting.md#samples-are-missing-in-a-recording). What was
+recorded so far is written every second, so you lose little if something goes wrong.
 
 ## Change the Scope
 
@@ -256,7 +257,14 @@ This shows all names with their values:
 
     Those with a 1 also exist with 2 and 3, and without a number for all channels.
 
-With `fine-time=off` the Time goes in steps: 1, 2, 5, 10, 20 and so on. Calibrating and the factory reset are only
+[What each setting does](python.md#all-settings) is on the page of the Python library: it has the same settings. Two
+things to know:
+
+- With `fine-time=off` the Time goes in steps: 1, 2, 5, 10, 20 and so on. Only the made-up Scope of `--demo` takes the
+  times in between.
+- How far `scroll` goes depends on `width`: 192 to both sides at 512, 64 at 256, and not at all at 128.
+
+Calibrating and the factory reset are only
 on the Scope itself.
 
 ### screen
@@ -363,8 +371,8 @@ them in `hertz_per_step`.
 
 An example for PowerShell, which shows the highest voltage of channel 1:
 
-    $m = .\labor-scope.exe measure --demo --json | ConvertFrom-Json
+    $m = labor-scope measure --demo --json | ConvertFrom-Json
     $m.channels[0].max
 
-For more than a few commands, the [Python library](../rust/labor-scope-python/README.md) is easier: it keeps the
+For more than a few commands, the [Python library](python.md) is easier: it keeps the
 connection open.

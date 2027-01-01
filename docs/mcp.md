@@ -1,68 +1,9 @@
 # The MCP server
 
-MCP is a way to give an AI assistant extra tools. With this server an assistant on your computer can measure with
-your Scope, change its settings and record. It also gets a guide to the Labor, so that it can help you to build
-and connect circuits.
+What an AI assistant can do with the Scope, once you have [connected it](assistants.md).
 
-The assistant does not see your breadboard and cannot turn a knob of the Labor. It asks you, and it can be wrong.
-Switch the Labor off before you change a circuit, and check the supply wires yourself.
-
-## Add it to your assistant
-
-You need an assistant that can start MCP servers on your own computer, and the program `labor-scope`: see
-[Quick start](../README.md#quick-start). Put the program in a folder where it can stay.
-
-Every assistant needs the same two things:
-
-- the command: the full path of the program
-- one argument: `mcp`
-
-Add `--demo` as a second argument to try it without a Scope.
-
-### Claude desktop app
-
-1. Open Settings, then Developer, and choose Edit Config. That shows the file `claude_desktop_config.json`.
-2. Put this in it, with your own path. On Windows write each `\` in the path twice.
-
-   ```json
-   {
-     "mcpServers": {
-       "labor-scope": {
-         "command": "C:\\Programs\\labor-scope\\labor-scope.exe",
-         "args": ["mcp"]
-       }
-     }
-   }
-   ```
-
-   If there is something in the file already, keep it, and add only the part `"labor-scope": { ... }` under
-   `mcpServers`.
-3. Close the app completely and start it again.
-
-### Claude Code
-
-Type this in a terminal, with your own path:
-
-    claude mcp add labor-scope -- C:\Programs\labor-scope\labor-scope.exe mcp
-
-That is for the folder you are in. With `--scope user` before `labor-scope` it is for all your folders.
-
-### Other assistants
-
-Many use the same JSON as above, in a file of their own. Look for "MCP" and "stdio" or "local server" in their
-manual.
-
-## What you can ask
-
-- "What is on channel 1? Is that what you expect?"
-- "I am new to this. Explain where I connect the supply on the breadboard."
-- "Help me to build a first circuit, one step at a time."
-- "There is no sound. Help me to find out why."
-- "Is my oscillator in tune? Tell me how to turn the knob."
-- "Save these settings in state 2, and record 10 seconds to my Desktop."
-
-Or choose the prompt **help-me-with-the-labor**, "Help me with the Labor". It gives the assistant the start of the
-guide. You can fill in what you want to do, such as "build a filter". Where you find it depends on the assistant.
+It can measure with your Scope, change its settings and record. It also gets a guide to the Labor, so that it can help
+you to build and connect circuits. It does not see your breadboard and cannot turn a knob of the Labor: it asks you.
 
 ## The tools
 
@@ -85,7 +26,7 @@ The tools with "no" need version 2. An early version 2, which calls itself v5.0,
 scope screen and record every sample, but not do the rest of these.
 
 - It can change everything in the menu of the Scope, but not calibrate it or do a factory reset.
-- It does not replace a file or a filled state unless the assistant asks for that explicitly.
+- It only replaces a file or a filled state when the assistant says explicitly that it has to.
 - Files need a full path, such as `C:\Users\me\Desktop\take.wav`. [What is in them](command-line.md#the-files) is on
   the page of the command line.
 
@@ -107,7 +48,5 @@ as `labor-scope://guide`, and each topic as `labor-scope://guide/` with its name
   The window and the terminal view keep the port to themselves: close them first.
 - **With the original firmware** tell the assistant the Range, Offset, Time and Scope Width that you see on the Scope.
   Or add them as arguments, such as `"args": ["mcp", "--range", "1V", "--time", "10"]`.
-- **With `--demo`** every question starts anew. The assistant can change a setting or save a state, but the next
-  question does not know that any more.
 - **It waits for you.** If you start `labor-scope mcp` in a terminal, nothing happens: it waits for an assistant. Ctrl+C
   ends it.

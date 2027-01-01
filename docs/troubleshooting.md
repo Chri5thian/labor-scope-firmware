@@ -3,14 +3,26 @@
 First try the same with `--demo`, such as `labor-scope --demo`. If that works, the program is fine, and it is about the
 connection or the Scope.
 
+## The terminal does not know `labor-scope`
+
+It says "not recognized" or "command not found".
+
+- **Just installed?** Open a new terminal. A terminal that was open already does not know it yet.
+- **On a Mac with the app:** the terminal does not look in Applications. Type the whole path, with the quotes:
+  `"/Applications/Labor Scope.app/Contents/MacOS/labor-scope" --demo`.
+- **After `install.sh`:** it says so if its folder is not in your PATH, and which line to add.
+- **Unpacked, not installed:** go to the folder of the program, and type `.\labor-scope.exe --demo` on Windows or
+  `./labor-scope --demo` on Linux and macOS.
+
 ## The program does not start
 
-- **Windows** may warn that it does not know the program.
-- **macOS** refuses it at first, as it is not signed. Once, in its folder:
-  `xattr -d com.apple.quarantine labor-scope`.
-- **Linux:** the window needs a desktop with the libraries `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0`. Use
-  `labor-scope-terminal` without them: it has everything but the window.
-- **"This version has no window."** That is `labor-scope-terminal`, without a command. Try `labor-scope-terminal watch`.
+- **Windows** may warn that it does not know the program. [Install](install.md#windows) tells what to choose.
+- **macOS** refuses it at first, as it is not signed. For the app: System Settings, Privacy & Security, "Open Anyway". For
+  the unpacked program, once, in its folder: `xattr -d com.apple.quarantine labor-scope`.
+- **Linux:** the window needs a desktop with the libraries `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0`. Without
+  them use `labor-scope-terminal`, which is in the packed file: it has everything but the window.
+- **"This version has no window."** You have the version for a computer without a desktop, and started it without a command.
+  Try `watch`.
 - **"The live view needs a terminal."** `watch` cannot send its output to a file or another program. Use
   [`measure`](command-line.md#measure) for that.
 
@@ -84,10 +96,11 @@ switched on. Then say it yourself, with `--width` or in the window.
 The program says so at the end. There are two reasons:
 
 - **The computer was too busy.** Close other programs.
-- **The Scope was saving.** It cannot sample while it writes a file, as when you change something in its Settings screen or
-  save a state there. Leave it alone during a recording.
+- **The Scope was busy with a file.** It cannot sample meanwhile, as when you save or load a state on it. An early version 2
+  also does this when you change something in its Settings screen. Leave it alone during a recording.
 
-In a `.wav` file the missing part is filled up, so the time stays right.
+Of the first kind the program knows how many there are. A `.wav` file has them filled up, so the time stays right. Of the
+second kind it does not know that, so the time after it is a little too early.
 
 ## This Scope has its original firmware
 

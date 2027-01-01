@@ -7,8 +7,8 @@ The window shows the three channels of the Scope live, measures them, and record
     labor-scope --demo      # with made-up signals, without a Scope
     labor-scope             # with a connected Scope
 
-The first time it is easiest with `--demo`. If you have no program yet, see
-[Quick start](../README.md#quick-start).
+The first time it is easiest with `--demo`. On Windows both are also in the Start menu, as "Labor Scope (demo)" and
+"Labor Scope". If you have no program yet: [install it](install.md).
 
 The top of the window says `Connected`, `Demo signals` or `No Scope`. You may also connect the Scope after
 you opened the window: it keeps looking.
@@ -45,7 +45,7 @@ A few things to know:
 - The tuner needs a signal that goes below -1 V. If all of it is above zero, set Coupling to AC.
 - **State:** Load takes the settings back, and Save keeps them. If there is something in that state, the
   window asks first. A state keeps how the screens from Scope to Tuner are set, and which one was open. What
-  the Settings screen has is not in it. You cannot save a state during a recording.
+  the Settings screen has is not in it. You cannot save or load a state during a recording.
 - Calibrating and the factory reset are only on the Scope itself: hold its knob for the menu, and choose
   Settings.
 
@@ -61,7 +61,7 @@ A few things to know:
 
 ## Saving a picture
 
-Click "Save", or press S. It becomes a `.csv` file, for a spreadsheet, in the folder `Labor Scope` in your
+On the tab Scope click "Save", or press S. It becomes a `.csv` file, for a spreadsheet, in the folder `Labor Scope` in your
 Documents: `picture 1.csv`, `picture 2.csv` and so on. The window never replaces a file. Another folder:
 
     labor-scope window --folder C:\Users\me\Desktop\measurements
@@ -101,9 +101,9 @@ The table measures what is in view, or the part that you selected. That part is 
 | Key | What it does |
 |---|---|
 | R | start or stop a recording |
-| S | save the picture, or the part of a recording |
+| S | save the picture, on the tab Scope, or the part of a recording |
 | Shift+S | save the part of a recording as `.csv` |
-| H | hold the picture |
+| H | hold the picture, on the tab Scope |
 | O | split or overlay |
 | 1, 2, 3 | show or hide a channel |
 | V | live or the recording |
