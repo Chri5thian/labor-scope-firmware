@@ -597,10 +597,10 @@ fn draw_note(frame: &mut Frame, area: Rect, ch: usize, note: Option<Note>) {
     };
     let words = match cents {
         -5..=5 => "in tune".to_owned(),
-        3.. => format!("{cents} cents too high"),
+        6.. => format!("{cents} cents too high"),
         _ => format!("{} cents too low", -cents),
     };
-    let color = if cents.abs() <= 2 { TEXT } else { ORANGE };
+    let color = if cents.abs() <= 5 { TEXT } else { ORANGE };
     let size = (1..=4).rev().find(|&size| {
         let (width, height) = large("C#-1", size);
         width <= area.width && height + BELOW < area.height
