@@ -761,6 +761,7 @@ fn the_computer_changes_every_setting() {
             | Setting::SpectrumGrid
             | Setting::VoltmeterMode
             | Setting::FineTime => &[1, 0],
+            _ => panic!("no values to try for {setting:?}"),
         };
         for &value in values {
             assert_eq!(
