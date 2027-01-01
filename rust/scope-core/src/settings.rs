@@ -119,7 +119,7 @@ impl Settings {
     }
 
     /// `board` is the board version, 0 if unknown.
-    fn text(&self, item: Item, board: u8) -> Label {
+    fn text(&self, item: Item, board: u8, version: &str) -> Label {
         let value = self.0.get(item as usize).copied().unwrap_or(0) as usize;
         match item {
             Item::Brightness => label!("{value}"),
@@ -130,7 +130,7 @@ impl Settings {
             Item::Calibrate | Item::FactoryReset => label!(""),
             Item::Hardware if board == 0 => label!("-"),
             Item::Hardware => label!("V{board}"),
-            Item::Version => label!("v1.0"),
+            Item::Version => label!("{version}"),
         }
     }
 }
@@ -146,11 +146,14 @@ pub struct SettingsView {
     list: List,
     /// The knob changes the selected value.
     editing: bool,
+    /// Version of this program. The original shows "v1.0".
+    pub version: &'static str,
 }
 
 impl SettingsView {
     pub const fn new() -> Self {
-        Self { list: List { selected: 0, first: 0, place: Glide::new() }, editing: false }
+        let list = List { selected: 0, first: 0, place: Glide::new() };
+        Self { list, editing: false, version: "v4.01" }
     }
 
     pub fn event(
@@ -190,7 +193,7 @@ impl SettingsView {
             let (item, name) = ITEMS[i];
             let right = LEFT + List::WIDTH;
             c.text(LEFT + 1, y + 1, name.as_bytes(), &TITLE, true, Align::Left);
-            let value = settings.text(item, board);
+            let value = settings.text(item, board, self.version);
             if value.as_bytes().is_empty() {
                 return;
             }

@@ -107,7 +107,7 @@ pub struct App {
     pub overlay: Overlay,
     ui: Ui,
     settings: Settings,
-    settings_view: SettingsView,
+    pub settings_view: SettingsView,
     /// Board version, 0 if unknown.
     board: u8,
     menu: MainMenu,

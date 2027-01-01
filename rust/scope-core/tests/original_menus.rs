@@ -153,7 +153,7 @@ fn settings(name: &str) {
     for _ in 0..t.u32() {
         let board = t.u8();
         let mut settings = Settings::from_bytes(&t.array()).unwrap();
-        let mut view = SettingsView::default();
+        let mut view = original_settings_view();
         let mut scope = Scope::new();
         settings.apply(&mut scope);
         loop {
@@ -296,6 +296,12 @@ fn ends_of_welcome_and_message() {
     t.finish();
 }
 
+fn original_settings_view() -> SettingsView {
+    let mut view = SettingsView::default();
+    view.version = "v1.0";
+    view
+}
+
 /// All screens together, as the main loop of a firmware would run them. The measuring screens
 /// are empty here.
 struct Device {
@@ -415,7 +421,7 @@ fn frames(name: &str) {
             overlay: Overlay::new(),
             menu: MainMenu::new(),
             settings: Settings::default(),
-            settings_view: SettingsView::default(),
+            settings_view: original_settings_view(),
             scope: Scope::new(),
             state: StateView::new(),
             calibration_view: CalibrationView::new(),

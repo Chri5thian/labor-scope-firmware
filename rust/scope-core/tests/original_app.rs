@@ -229,6 +229,7 @@ fn replay(name: &str) {
             disk.format();
         }
         let mut app = Box::new(App::new());
+        app.settings_view.version = "v1.0";
         app.start(&mut disk, board.max(0) as u8, start);
         assert_eq!(log.take(), t.outs(), "{}", t.at());
         assert_eq!((app.overlay.current() as u8, t.u8()), (1, 1));
