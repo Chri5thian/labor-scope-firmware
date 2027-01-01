@@ -12,9 +12,10 @@ there from RAM and from the flash. It has not been tried on older boards.
 
 There are two lines. The Scope shows its version under Settings; the original is 1.0.
 
-- **Version 2** (this branch) goes further than the original: its settings are in sync with the
-  computer, and it sends every sample. It passes all tests on the computer and in an emulator, but has
-  not been on a real Scope yet.
+- **Version 2** (this branch) goes further than the original: the computer shows and controls all its
+  screens, in sync with the Scope, and it sends every sample. An early version 2, which calls itself
+  v5.0, runs on a real Scope, with the settings of the scope screen in sync. The other screens on the
+  computer have only been tested there and in an emulator so far.
 - **Version 1** stays close to the original. 1.01 (tag `v1.01`) works on a real Scope. 1.02 (branch
   `version-1`) also repairs the Scope Width, see below. The tag `exact-copy` does the same as the
   original, bugs included, but for the differences listed below.
@@ -30,6 +31,12 @@ There are two lines. The Scope shows its version under Settings; the original is
 
 ## On the computer
 
+![The window with the scope screen: three channels, their values and the knobs](window.png)
+
+![The terminal view with the spectrum of three channels](terminal.png)
+
+Both pictures show the made-up signals of `--demo`.
+
 `rust/labor-scope` shows and records the three channels on a computer over USB. It works with the
 original firmware: nothing on the Scope changes. With that, it has been tested on a real Scope with a
 1.5 kHz sine on channel 1 so far, at Range 5 V, Time 1 ms and Scope Width x1: the volts and the frequency
@@ -44,12 +51,18 @@ own: it is the audio output of the Labor, so its height follows the volume there
     cargo run --release -- watch                  # live in the terminal, with settings and recording
     cargo run --release -- measure --json         # one measurement
     cargo run --release -- record take.csv        # record until Ctrl+C, or to a .wav file
-    cargo run --release -- settings               # all settings of the Scope (version 2)
-    cargo run --release -- set time=5 range2=1V   # change them (version 2)
     cargo run --release -- mcp                    # MCP server, for AI assistants
 
-Open the Scope screen on the Labor Scope: only then does it send new pictures. `--no-default-features`
-builds the program without the window.
+And with version 2 on the Scope:
+
+    cargo run --release -- settings               # all settings of the Scope
+    cargo run --release -- set time=5 range2=1V   # change them
+    cargo run --release -- screen tuner           # open another screen on the Scope
+    cargo run --release -- voltmeter              # also: spectrum, tuner, and lissajous figure.csv
+    cargo run --release -- state save 1           # keep the settings in one of the 8 states, or load them
+
+The Scope only sends new pictures while its own Scope screen is open. `--no-default-features` builds the
+program without the window.
 
 ### Downloads
 
@@ -74,13 +87,18 @@ with a Scope yet.
 
 ### With firmware version 2
 
-- A setting that changes on the computer changes on the Scope at once, and the other way round.
+- The window, the terminal view, the command line, the MCP server and Python have all screens of the Scope:
+  Scope, Lissajous, Spectrum, Voltmeter, Tuner, State and Settings. Calibrating and the factory reset are
+  only on the Scope itself.
+- A setting that changes on the computer changes on the Scope at once, and the other way round. The window
+  and the terminal view also open the same screen as the Scope.
 - A recording has every sample of all three channels, 48048 a second, in volts at the inputs: range,
   offset and coupling do not change it, and it works on every screen of the Scope. A `.wav` file holds
   volts / 10, so that 10 V is full scale, and at most 2 hours. Samples that are missing after all are
   counted, and filled up in a `.wav` file.
 - The Scope holds its picture while it is read, so the channels always belong together.
-- A Scope Width chosen on the computer is saved the next time you leave the Settings screen on the Scope.
+- The Scope saves what its Settings screen has, such as the Scope Width, 2 seconds after the last change on
+  the computer. During a recording it waits until the end.
 
 ### With the original firmware, and version 1
 
@@ -99,6 +117,19 @@ with a Scope yet.
 - A mean, RMS or frequency is left out when the Time setting is too slow for the signal.
 - It sends separate pictures with gaps between them, so a recording is a CSV file with pictures,
   not continuous sound. One picture can also be saved as a WAV file.
+
+### For AI assistants
+
+`labor-scope mcp` lets an assistant read, change and record everything above. It also gives it a guide to
+the Labor and the Scope, so that it can help somebody who is new to them: where everything is, the parts of
+the kit, how the lower board connects, circuits to start with, and what can go wrong. It has been checked
+against the manuals and the schematic, but not by building the circuits. Ask for the prompt
+`help-me-with-the-labor`, or just ask your question.
+
+### In the terminal view
+
+Tab or F1 to F7 opens a screen, the arrow keys choose and change a setting, space stops and R records. The
+bottom line shows the other keys.
 
 ### In the window
 
@@ -162,7 +193,8 @@ original's, and every byte that it writes to the flash.
 
 New in version 2:
 
-- It answers extra requests over USB, for the settings and for every sample. During a recording the
+- It answers extra requests over USB, for the settings, the screens, the states and every sample. What the
+  computer changes of the Settings screen is saved after 2 seconds. During a recording the
   display may be drawn a little less often. The requests of the original still work as before.
 - A larger Scope Width is right at once. The original shows a later part of the signal at the left
   until the next start. (Also in 1.02.)
