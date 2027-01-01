@@ -126,7 +126,7 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' ../rust/labor-scope/Cargo.toml | head -1)
           case "$RUNNER_OS" in
             Windows) "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$version" "/DFiles=$files" windows.iss ;;
-            Linux) sh linux.sh "$files" "$version" "$(dpkg --print-architecture)" labor-scope-${{ matrix.name }}.deb ;;
+            Linux) sh linux.sh "$files" "$version" labor-scope-${{ matrix.name }}.deb ;;
             macOS) sh macos.sh "$files" "$version" labor-scope-macos.dmg ;;
           esac
           mv labor-scope-* ../rust/labor-scope/
@@ -181,6 +181,66 @@ jobs:
           path: rust/labor-scope/labor-scope-*.*
           if-no-files-found: error
 
+  # The folder that packages.yml puts online, with a key that is thrown away. The real apt, dnf and pacman install
+  # from it with the commands of docs/install.md.
+  store:
+    needs: program
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-linux-*
+          path: files
+          merge-multiple: true
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y createrepo-c libarchive-tools pacman-package-manager
+      - name: Make it
+        run: |
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          gpg --batch --passphrase '' --quick-gen-key 'Labor Scope packages' rsa4096 sign never
+          PACKAGES_KEY=$(gpg --batch --armor --export-secret-keys) \
+            packaging/store.sh files http://127.0.0.1:8000/packages site/packages
+          if PACKAGES_KEY='' packaging/store.sh files http://127.0.0.1:8000/packages refused; then exit 1; fi
+          test ! -e refused
+      - name: Install from it as docs/install.md says
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory site 2> /dev/null &
+          # The containers have no sudo, and are root already.
+          printf '#!/bin/sh\nexec "$@"\n' > sudo
+          chmod +x sudo
+          try() { # <heading in docs/install.md> <image> <what a real computer has done already>
+            echo "== $1"
+            {
+              echo "$3"
+              # The first block installs it and the second one removes it.
+              awk -v heading="### $1" '
+                /^##/ { here = $0 == heading }
+                /^```$/ { if (code && !blocks++) print "labor-scope measure --demo"; code = 0 }
+                code
+                /^```sh$/ { code = here }' docs/install.md |
+                sed 's|https://chri5thian.github.io/labor-scope-firmware|http://127.0.0.1:8000|'
+              echo 'if command -v labor-scope; then exit 1; fi'
+            } > commands.sh
+            yes | docker run --rm -i --network host -e DEBIAN_FRONTEND=noninteractive \
+              -v "$PWD/sudo:/usr/local/bin/sudo:ro" -v "$PWD/commands.sh:/commands.sh:ro" "$2" sh -eux /commands.sh
+          }
+          # The oldest that it works on, and the newest Fedora.
+          try 'Debian and Ubuntu' debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6 'apt-get update'
+          try 'Debian and Ubuntu' ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f 'apt-get update'
+          try Fedora fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c ''
+          # Arch has one version, and its commands bring this image up to date. It is for x86_64 only.
+          if [ "$(uname -m)" = x86_64 ]; then
+            try 'Arch Linux' archlinux:base-20261227.0.654923@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c \
+              'pacman-key --init && pacman-key --populate archlinux'
+          fi
+
   python:
     strategy:
       fail-fast: false
@@ -213,7 +273,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [style, program, python]
+    needs: [style, program, store, python]
     runs-on: ubuntu-latest
     permissions:
       contents: write

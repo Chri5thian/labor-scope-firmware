@@ -11,7 +11,9 @@ work: take the same files from the [pipeline](#before-there-is-a-release), or
 |---|---|---|
 | Windows 10 and 11 | `labor-scope-setup.exe` | `install.ps1` |
 | macOS, Apple silicon and Intel | `labor-scope-macos.dmg` | `install.sh` |
-| Debian, Ubuntu and the like | `labor-scope-linux-x64.deb` or `-arm64.deb` | `install.sh` |
+| Debian, Ubuntu and the like | `labor-scope-linux-x64.deb` or `-arm64.deb` | `apt-get` or `install.sh` |
+| Fedora | | `dnf` or `install.sh` |
+| Arch Linux, x64 | | `pacman` or `install.sh` |
 | Another Linux | | `install.sh` |
 
 The files are on the [releases](https://github.com/Chri5thian/labor-scope-firmware/releases/latest) page. The
@@ -49,18 +51,71 @@ To remove it: move the app to the Trash, or `rm ~/.local/bin/labor-scope`.
 
 ## Linux
 
-On Debian, Ubuntu and the like, download the `.deb` for your computer (`x64` for most, `arm64` for a
-Raspberry Pi with a 64-bit system) and install it:
+Add the packages of this project once, and your system installs Labor Scope and updates it together with everything
+else. This works from the first release on. It puts Labor Scope in the menu, and lets you open the port of the Scope
+without more settings. The packages are signed, and your system refuses them if the signature is wrong.
+
+### Debian and Ubuntu
+
+Debian 12, Ubuntu 22.04 or newer, x64 or arm64, such as a Raspberry Pi with a 64-bit system:
 
 ```sh
-sudo apt install ./labor-scope-linux-x64.deb
+sudo apt-get install curl
+sudo curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.asc -o /etc/apt/keyrings/labor-scope.asc
+sudo curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.sources -o /etc/apt/sources.list.d/labor-scope.sources
+sudo apt-get update
+sudo apt-get install labor-scope
 ```
 
-It needs Ubuntu 22.04, Debian 12 or newer. It puts Labor Scope in the menu, and lets you open the port of the
-Scope without more settings. To remove it: `sudo apt remove labor-scope`.
+To remove it, and the packages of this project from the list of your system:
 
-On another Linux, or for you only and without `sudo`. This needs glibc 2.35, so a system from 2022 or newer, and
-not Alpine:
+```sh
+sudo apt-get remove labor-scope
+sudo rm /etc/apt/sources.list.d/labor-scope.sources /etc/apt/keyrings/labor-scope.asc
+```
+
+Or only once, without updates: download the `.deb` for your computer (`x64` for most) and type
+`sudo apt install ./labor-scope-linux-x64.deb`.
+
+### Fedora
+
+The first time, `dnf` asks whether you trust the key "Labor Scope packages":
+
+```sh
+sudo curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.repo -o /etc/yum.repos.d/labor-scope.repo
+sudo dnf install labor-scope
+```
+
+To remove it:
+
+```sh
+sudo dnf remove labor-scope
+sudo rm /etc/yum.repos.d/labor-scope.repo
+```
+
+### Arch Linux
+
+Do this once. The fourth line also updates your system, as Arch wants that before you install something:
+
+```sh
+curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.asc | sudo pacman-key --add
+sudo pacman-key --lsign-key "Labor Scope packages"
+curl -fsSL https://chri5thian.github.io/labor-scope-firmware/packages/labor-scope.conf | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu
+sudo pacman -S labor-scope
+```
+
+To remove it:
+
+```sh
+sudo pacman -R labor-scope
+sudo sed -i '/^\[labor-scope\]$/,/^Server/d' /etc/pacman.conf
+sudo pacman-key --delete "Labor Scope packages"
+```
+
+### Another Linux, or without `sudo`
+
+For you only. This needs glibc 2.35, so a system from 2022 or newer, and not Alpine:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.sh | sh
