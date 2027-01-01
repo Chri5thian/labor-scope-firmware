@@ -1,33 +1,56 @@
 # Labor Scope in Rust
 
 A rewrite of the firmware (v1.0) of the Labor Scope, the oscilloscope add-on for the
-Erica Synths x Moritz Klein EDU DIY Labor. Unofficial and unfinished.
+Erica Synths x Moritz Klein EDU DIY Labor, with programs for the computer. Unofficial and unfinished.
 
 ![A Labor Scope on the EDU DIY Labor, with a sine wave on its screen](labor-scope.jpg)
 
 This firmware on a [Labor Scope](https://www.ericasynths.lv/edu-diy-labor-scope-3236/), board v4.0.
 
-**This unofficial version is developed and tested on hardware version 4 (board v4.0, EDUSCP4).** It works
-there from RAM and from the flash. It has not been tried on older boards.
+You do not need to change anything on your Scope to start. The programs for the computer also work with
+the original firmware, and without a Scope, with made-up signals.
 
-There are two lines. The Scope shows its version under Settings; the original is 1.0.
+## What is included
 
-- **Version 2** (this branch) goes further than the original: the computer shows and controls all its
-  screens, in sync with the Scope, and it sends every sample. An early version 2, which calls itself
-  v5.0, runs on a real Scope, with the settings of the scope screen in sync. The other screens on the
-  computer have only been tested there and in an emulator so far.
-- **Version 1** stays close to the original. 1.01 (tag `v1.01`) works on a real Scope. 1.02 (branch
-  `version-1`) also repairs the Scope Width, see below. The tag `exact-copy` does the same as the
-  original, bugs included, but for the differences listed below.
+| Part | What it is for | Firmware on the Scope | How to use it |
+|---|---|---|---|
+| Window | See, measure and record the three channels with the mouse | Any. All screens: version 2 | [docs/window.md](docs/window.md) |
+| Terminal view | The same live view in a terminal | Any. Screens, settings and recording: version 2 | [docs/terminal.md](docs/terminal.md) |
+| Command line | One task at a time, also in scripts | Any for pictures. The rest: version 2 | [docs/command-line.md](docs/command-line.md) |
+| MCP server | Lets an AI assistant measure with the Scope and help with the Labor | Any for pictures. The rest: version 2 | [docs/mcp.md](docs/mcp.md) |
+| Python library | Your own measurements in Python | Any for pictures. The rest: version 2 | [rust/labor-scope-python](rust/labor-scope-python/README.md) |
+| Firmware version 2 | Lets the computer show and control all screens, and get every sample | It replaces the original | [On the Scope](#on-the-scope) |
+| Firmware version 1 | Stays close to the original | It replaces the original | [Two lines of firmware](#two-lines-of-firmware) |
 
-- `rust/scope-core`: all behaviour, without hardware. Every screen and menu, the measurements, the
-  settings, the files, and the program around them.
-- `rust/scope-firmware`: the drivers for the chip. It builds in two variants, see below.
-- `rust/littlefs-rust-core`: the file system, with four faults of the published version repaired.
-- `rust/scope-protocol`: the messages between the Scope and the computer.
-- `rust/labor-scope`: a program for the computer, for Windows, Linux and macOS: a window, a view in
-  the terminal, a command line and an MCP server.
-- `rust/labor-scope-python`: the same for Python, see its [README](rust/labor-scope-python/README.md).
+The first four are one program, `labor-scope`, for Windows, Linux and macOS.
+
+Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md).
+
+## Quick start
+
+1. **Get the program.** [Download it](#downloads), or [build it yourself](#build-it-yourself).
+2. **Try it without a Scope.** Open a terminal in the folder of the program and type this. It opens the
+   window with made-up signals.
+
+   | System | Type |
+   |---|---|
+   | Windows | `.\labor-scope.exe --demo` |
+   | Linux, macOS | `./labor-scope --demo` |
+
+3. **Connect the Scope** to the computer with a USB cable, and switch it on. This shows whether the
+   computer finds it. The name of the port is different on each computer.
+
+   ```
+   > labor-scope list
+   COM7
+   ```
+
+4. **Open the window:** start `labor-scope` without anything behind it. On Windows a double click also does.
+5. **With the original firmware:** open the scope screen on the Scope, and turn the knobs Range, Offset and
+   Time in the window to what the Scope has. That firmware does not send its settings, so otherwise the
+   volts and times are wrong.
+
+The pages in `docs` write `labor-scope` for short. Type it as in step 2 if your system cannot find it.
 
 ## On the computer
 
@@ -37,111 +60,110 @@ There are two lines. The Scope shows its version under Settings; the original is
 
 Both pictures show the made-up signals of `--demo`.
 
-`rust/labor-scope` shows and records the three channels on a computer over USB. It works with the
-original firmware: nothing on the Scope changes. With that, it has been tested on a real Scope with a
-1.5 kHz sine on channel 1 so far, at Range 5 V, Time 1 ms and Scope Width x1: the volts and the frequency
-are the same as on the Scope. It reads 60 to 120 pictures per second there. At Time 500 ms a
-recording of a 3.3 Hz sine was one unbroken wave for 40 seconds. The ranges from 5 V to 1 V, an
-offset, channel 2, Time 1 to 20 ms and Width x1 to x4 were also right. Channel 3 has no input of its
-own: it is the audio output of the Labor, so its height follows the volume there.
+Channel 3 has no input of its own: it is the audio output of the Labor, so its height follows the volume
+there.
 
-    cd rust/labor-scope
-    cargo run --release -- --demo                 # the window, with made-up signals
-    cargo run --release                           # the window, with a connected Scope
-    cargo run --release -- watch                  # live in the terminal, with settings and recording
-    cargo run --release -- measure --json         # one measurement
-    cargo run --release -- record take.csv        # record until Ctrl+C, or to a .wav file
-    cargo run --release -- mcp                    # MCP server, for AI assistants
+### Which firmware can do what
 
-And with version 2 on the Scope:
+| | Original, and version 1 | Version 2 |
+|---|---|---|
+| Live picture, measurements, one picture as a file | yes | yes |
+| Settings go to the computer | no, set them there yourself | yes, in both directions |
+| Lissajous, Spectrum, Voltmeter, Tuner, State and Settings on the computer | no | yes |
+| Recording | separate pictures with gaps, as `.csv` | every sample, 48048 a second, as `.wav` or `.csv` |
+| The channels in one picture belong together | not always, see [torn pictures](docs/troubleshooting.md#torn-pictures) | yes |
 
-    cargo run --release -- settings               # all settings of the Scope
-    cargo run --release -- set time=5 range2=1V   # change them
-    cargo run --release -- screen tuner           # open another screen on the Scope
-    cargo run --release -- voltmeter              # also: spectrum, tuner, and lissajous figure.csv
-    cargo run --release -- state save 1           # keep the settings in one of the 8 states, or load them
+With version 2:
 
-The Scope only sends new pictures while its own Scope screen is open. `--no-default-features` builds the
-program without the window.
-
-### Downloads
-
-GitHub builds the programs with every push: open the newest green run under Actions, and take the file for
-your system under Artifacts (this needs a GitHub account). A version with a tag is also under Releases, once
-it is published there.
-
-- Windows: start `labor-scope.exe`. Windows may warn that it does not know the program.
-- macOS: the program is not signed, so macOS refuses it at first. Once, in its folder:
-  `xattr -d com.apple.quarantine labor-scope`. It is for both Apple silicon and Intel.
-- Linux: `labor-scope` needs a desktop with the libraries `libxcb1`, `libxkbcommon0` and
-  `libxkbcommon-x11-0`. `labor-scope-terminal` does not need them and has everything but the window.
-
-### Build it yourself
-
-On a Mac the window needs Xcode with its Metal toolchain: the command line tools alone cannot compile its
-graphics.
-On Linux the window needs the development files of Wayland, xkbcommon (with its X11 part), XCB and
-fontconfig; `.github/workflows/ci.yml` has the names for Ubuntu. If the port may not be opened, add
-yourself to the group that owns it, mostly `dialout`, and log in again. The program has not run on a Mac
-with a Scope yet.
-
-### With firmware version 2
-
-- The window, the terminal view, the command line, the MCP server and Python have all screens of the Scope:
-  Scope, Lissajous, Spectrum, Voltmeter, Tuner, State and Settings. Calibrating and the factory reset are
-  only on the Scope itself.
 - A setting that changes on the computer changes on the Scope at once, and the other way round. The window
   and the terminal view also open the same screen as the Scope.
-- A recording has every sample of all three channels, 48048 a second, in volts at the inputs: range,
-  offset and coupling do not change it, and it works on every screen of the Scope. A `.wav` file holds
-  volts / 10, so that 10 V is full scale, and at most 2 hours. Samples that are missing after all are
-  counted, and filled up in a `.wav` file.
-- The Scope holds its picture while it is read, so the channels always belong together.
+- Calibrating and the factory reset are only on the Scope itself.
 - The Scope saves what its Settings screen has, such as the Scope Width, 2 seconds after the last change on
   the computer. During a recording it waits until the end.
 
-### With the original firmware, and version 1
+[An early version 2](docs/troubleshooting.md#an-early-version-2), which calls itself v5.0, can do less.
 
-- The Scope does not send its settings. Give the same Range, Offset and Time as on the Scope, or
-  the volts and times are wrong. If it is stopped: as they were when it stopped. The Width shows in
-  the picture, unless the Scope used a larger one since it was switched on.
-- Switch the Scope off and on after choosing a larger Scope Width. The original only reserves memory for
-  the old Width at power-on, so until then the left part shows a later part of the signal. Version 1.02
-  does not need this.
-- The Scope does not hold its picture while it is read, and at fast Time settings it makes new ones
-  faster than it sends them. The channels are then from different moments. At Time 1 ms and up to
-  Width x2 each channel is still one picture, otherwise it can show parts of two. The program says
-  so, and the last column of a recording (`torn`) marks them. Stop the Scope for a clean one.
-- At slow Time settings (500 ms and up, or as set by "Trig Off T") the Scope draws column by
-  column over its last picture. A recording then has each picture once, when it is full.
-- A mean, RMS or frequency is left out when the Time setting is too slow for the signal.
-- It sends separate pictures with gaps between them, so a recording is a CSV file with pictures,
-  not continuous sound. One picture can also be saved as a WAV file.
+### What has been tested
 
-### For AI assistants
+With the original firmware on a real Scope, with a 1.5 kHz sine on channel 1, at Range 5 V, Time 1 ms and
+Scope Width x1: the volts and the frequency are the same as on the Scope. It reads 60 to 120 pictures per
+second there. At Time 500 ms a recording of a 3.3 Hz sine was one unbroken wave for 40 seconds. The ranges
+from 5 V to 1 V, an offset, channel 2, Time 1 to 20 ms and Width x1 to x4 were also right.
 
-`labor-scope mcp` lets an assistant read, change and record everything above. It also gives it a guide to
-the Labor and the Scope, so that it can help somebody who is new to them: where everything is, the parts of
-the kit, how the lower board connects, circuits to start with, and what can go wrong. It has been checked
-against the manuals and the schematic, but not by building the circuits. Ask for the prompt
-`help-me-with-the-labor`, or just ask your question.
+With version 2: the early one runs on a real Scope, with the settings of the scope screen in sync. The other
+screens have only been tested on the computer itself and in an emulator so far. The program has not
+run on a Mac with a Scope yet.
 
-### In the terminal view
+### Downloads
 
-Tab or F1 to F7 opens a screen, the arrow keys choose and change a setting, space stops and R records. The
-bottom line shows the other keys.
+GitHub builds the programs with every push.
 
-### In the window
+1. Open [Actions](https://github.com/Chri5thian/labor-scope-firmware/actions) and choose the newest green
+   run. This needs a GitHub account.
+2. Take the file for your system under Artifacts:
 
-Turn a knob by dragging, scrolling or with the arrow keys. Click it with the right mouse button to
-reset it or to type a value. Click a channel to show or hide it. Keys:
-R record, S save the picture, H hold, O overlay, 1 to 3 channels.
+   | File | For |
+   |---|---|
+   | `program-windows-x64` | Windows |
+   | `program-macos` | macOS, both Apple silicon and Intel |
+   | `program-linux-x64`, `program-linux-arm64` | Linux |
+   | `python-...` | the Python library |
 
-With firmware version 2, R records all channels without gaps, to a `.wav` file and to the screen, for
-at most 20 minutes. Look through it with the wheel (zoom), by dragging or with shift and the wheel
-(move), and with the keys +, -, left, right and A (all). Shift and drag selects a part. The table then
-measures that part, and S saves it as `.wav`, or Shift+S as `.csv`. V switches between live and the
-recording.
+3. Unpack it. A `program` has another packed file in it: unpack that too.
+4. Start the program:
+   - Windows: `labor-scope.exe`. Windows may warn that it does not know the program.
+   - macOS: the program is not signed, so macOS refuses it at first. Once, in its folder:
+     `xattr -d com.apple.quarantine labor-scope`.
+   - Linux: `labor-scope` needs a desktop with the libraries `libxcb1`, `libxkbcommon0` and
+     `libxkbcommon-x11-0`. `labor-scope-terminal` does not need them and has everything but the window.
+
+A version with a tag is also under
+[Releases](https://github.com/Chri5thian/labor-scope-firmware/releases), once it is published there.
+
+### Build it yourself
+
+With [Rust](https://rustup.rs):
+
+    git clone https://github.com/Chri5thian/labor-scope-firmware
+    cd labor-scope-firmware/rust/labor-scope
+    cargo run --release -- --demo
+
+What you type behind `--` goes to the program, such as `cargo run --release -- measure --demo`. The
+finished program is in `target/release`.
+
+- On a Mac the window needs Xcode with its Metal toolchain: the command line tools alone cannot compile its
+  graphics.
+- On Linux the window needs the development files of Wayland, xkbcommon (with its X11 part), XCB and
+  fontconfig; `.github/workflows/ci.yml` has the names for Ubuntu.
+- `cargo build --release --no-default-features` builds the program without the window.
+
+## Two lines of firmware
+
+**This unofficial version is developed and tested on hardware version 4 (board v4.0, EDUSCP4).** It works
+there from RAM and from the flash. It has not been tried on older boards.
+
+The Scope shows its version under Settings; the original is 1.0.
+
+- **Version 2** (this branch) goes further than the original: the computer shows and controls all its
+  screens, in sync with the Scope, and it sends every sample.
+- **Version 1** stays close to the original. 1.01 (tag `v1.01`) works on a real Scope. 1.02 (branch
+  `version-1`) also repairs the Scope Width, see [below](#known-differences-from-the-original). The tag
+  `exact-copy` does the same as the original, bugs included, but for the differences listed there.
+
+The firmware is not a download, as it holds fonts and pictures of Erica Synths. You
+[build it yourself](#on-the-scope), with [files from your own Scope](#files-that-are-not-in-this-repository).
+
+## The folders in `rust`
+
+- `scope-core`: all behaviour, without hardware. Every screen and menu, the measurements, the
+  settings, the files, and the program around them.
+- `scope-meters`: what the Lissajous, Spectrum, Voltmeter and Tuner screens calculate, for the Scope and the
+  computer.
+- `scope-firmware`: the drivers for the chip. It builds in two variants, see below.
+- `littlefs-rust-core`: the file system, with four faults of the published version repaired.
+- `scope-protocol`: the messages between the Scope and the computer.
+- `labor-scope`: the program for the computer.
+- `labor-scope-python`: the same for Python.
 
 ## On the Scope
 
