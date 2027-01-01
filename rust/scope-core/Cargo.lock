@@ -894,15 +894,26 @@ dependencies = [
  "anstream",
  "clap",
  "indicatif",
+ "labor-scope-meters",
+ "labor-scope-protocol",
  "ratatui",
  "rmcp",
- "scope-meters",
- "scope-protocol",
  "serde",
  "serde_json",
  "serialport",
  "tokio",
 ]
+
+[[package]]
+name = "labor-scope-meters"
+version = "0.1.0"
+dependencies = [
+ "labor-scope-protocol",
+]
+
+[[package]]
+name = "labor-scope-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "lazy_static"
@@ -1655,21 +1666,10 @@ name = "scope-core"
 version = "0.1.0"
 dependencies = [
  "labor-scope",
+ "labor-scope-meters",
+ "labor-scope-protocol",
  "littlefs-rust-core",
- "scope-meters",
- "scope-protocol",
 ]
-
-[[package]]
-name = "scope-meters"
-version = "0.1.0"
-dependencies = [
- "scope-protocol",
-]
-
-[[package]]
-name = "scope-protocol"
-version = "0.1.0"
 
 [[package]]
 name = "scopeguard"

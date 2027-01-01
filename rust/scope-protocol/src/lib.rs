@@ -50,6 +50,7 @@ pub enum Request {
 }
 
 impl Request {
+    /// Panics for a setting with a channel above 2.
     pub fn to_bytes(self) -> [u8; 8] {
         let (command, value) = match self {
             Self::FirstPart => (1, 0),
@@ -97,8 +98,9 @@ impl Request {
 }
 
 /// A setting of the Scope. Each has one number as its value. Those without the name of a screen are
-/// of the scope screen, and the coupling is of all screens.
+/// of the scope screen, and the coupling is of all screens. The channel in some of them is 0 to 2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Setting {
     /// 0 is stopped.
     Run,
@@ -330,10 +332,12 @@ impl Settings {
         self.get(Setting::Screen) != 0
     }
 
+    /// Panics for a channel above 2.
     pub fn get(&self, setting: Setting) -> i16 {
         self.values[setting.number()]
     }
 
+    /// Panics for a channel above 2.
     pub fn set(&mut self, setting: Setting, value: i16) {
         self.values[setting.number()] = value;
     }

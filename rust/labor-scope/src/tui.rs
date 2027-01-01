@@ -385,6 +385,8 @@ fn stepped(settings: &Settings, setting: Setting, up: bool) -> i16 {
         | Setting::SpectrumChannel
         | Setting::VoltmeterChannel
         | Setting::TunerChannel => around(3),
+        // One that is not in here yet.
+        _ => now,
     }
 }
 

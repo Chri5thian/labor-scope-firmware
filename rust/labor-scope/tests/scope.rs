@@ -11,6 +11,7 @@ use std::{
 use labor_scope::{
     link::{Link, Source},
     record::{Recorded, Recorder, record, save},
+    settings::Setting,
     trace::{BYTES, CHANNELS, COLUMNS, Input, Measured, SAMPLE_RATE, Setup, Trace},
 };
 
@@ -464,6 +465,23 @@ fn records_until_the_time_or_the_stop() {
     let done = record(&path, || demo.read(), &setup, short, true, |_| false).unwrap();
     assert!((2..=10).contains(&done.pictures), "{done:?}");
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn says_what_is_wrong_instead_of_stopping() {
+    let wrong = |result: io::Result<()>| result.unwrap_err().kind() == io::ErrorKind::InvalidInput;
+    let mut demo = Source::demo();
+    assert!(wrong(demo.change(&[(Setting::Range(3), 0)]).map(drop)));
+    assert!(wrong(demo.save_state(8).map(drop)));
+    assert!(demo.save_state(7).is_ok());
+
+    let (path, picture) = (temporary("wrong.csv"), demo.read().unwrap());
+    for setup in [(0, 1), (1000, 1), (512, 0)] {
+        let setup = Setup { width: setup.0, time_ms: setup.1, ..Setup::default() };
+        assert!(wrong(save(&path, &picture, &setup, false)));
+        assert!(wrong(Recorder::create(&path, setup, false).map(drop)));
+    }
+    assert!(!path.exists());
 }
 
 #[test]
