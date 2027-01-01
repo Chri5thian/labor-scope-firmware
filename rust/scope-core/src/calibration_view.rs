@@ -37,6 +37,9 @@ pub struct CalibrationView {
     mv: i16,
     /// Measured with a negative voltage, with 0 V and with a positive one.
     points: [[Point; 3]; CHANNELS],
+    /// As the original: goes on with a voltage of 0, and then the input reads 0 V for ever. Only to
+    /// compare with the recordings of the original.
+    pub accepts_all: bool,
 }
 
 impl CalibrationView {
@@ -48,6 +51,7 @@ impl CalibrationView {
             editing: false,
             mv: 0,
             points: [[Point { adc: 0.0, mv: 0 }; 3]; CHANNELS],
+            accepts_all: false,
         }
     }
 
@@ -76,11 +80,19 @@ impl CalibrationView {
                 Step::Negative | Step::Positive if self.focus != CONTINUE => {
                     self.editing = !self.editing;
                 }
+                Step::Negative | Step::Positive if self.mv == 0 && !self.accepts_all => {}
                 Step::Negative => self.measured(mean, Step::Positive),
                 Step::Positive => {
                     self.keep_point(mean);
                     let [low, mid, high] = self.points[self.channel as usize];
-                    calibration[self.channel as usize] = Calibration::from_points(low, mid, high);
+                    let new = Calibration::from_points(low, mid, high);
+                    let works = |gain: f32| gain.is_finite() && gain != 0.0;
+                    if !(works(new.gain_below) && works(new.gain_above) || self.accepts_all) {
+                        // Two of the voltages were the same.
+                        self.measured(mean, Step::Ground);
+                        return None;
+                    }
+                    calibration[self.channel as usize] = new;
                     self.step = Step::Done;
                     return Some(Request::SaveCalibration(self.channel));
                 }
@@ -112,7 +124,6 @@ impl CalibrationView {
         *self = Self { step: next, focus: 0, editing: false, mv: 0, ..self.clone() };
     }
 
-    /// A voltage left at 0 replaces the measurement of 0 V, as in the original.
     fn keep_point(&mut self, mean: &[f32; CHANNELS]) {
         let mv = if self.step == Step::Ground { 0 } else { self.mv };
         let adc = mean[self.channel as usize] as u32 as u16 as f32;

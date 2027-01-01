@@ -81,13 +81,13 @@ impl Stats {
 #[derive(Clone, Debug)]
 struct Running {
     range: Extremes,
-    sum: f32,
-    sum_sq: f32,
+    sum: i64,
+    sum_sq: u64,
     count: u32,
 }
 
 impl Running {
-    const NEW: Self = Self { range: EMPTY, sum: 0.0, sum_sq: 0.0, count: 0 };
+    const NEW: Self = Self { range: EMPTY, sum: 0, sum_sq: 0, count: 0 };
 }
 
 #[derive(Clone, Debug)]
@@ -131,8 +131,9 @@ impl Channel {
             self.max_at = at;
         }
         self.stats.range.add(v);
-        self.stats.sum += v as f32;
-        self.stats.sum_sq += (v as i32 * v as i32) as f32;
+        // The original adds them as f32, which is volts wrong after a minute.
+        self.stats.sum += v as i64;
+        self.stats.sum_sq += (v as i32 * v as i32) as u64;
         // Runs over after a day without a new screen.
         self.stats.count = self.stats.count.wrapping_add(1);
     }
@@ -433,9 +434,9 @@ impl Scope {
         let count = done.count as f32;
         Stats {
             range: done.range,
-            mean: (done.sum / count) as i32 as i16,
+            mean: (done.sum as f32 / count) as i32 as i16,
             peak_to_peak: done.range.max.wrapping_sub(done.range.min),
-            rms: sqrt(done.sum_sq / count) as i32 as i16,
+            rms: sqrt(done.sum_sq as f32 / count) as i32 as i16,
         }
     }
 }

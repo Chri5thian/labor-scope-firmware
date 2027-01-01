@@ -101,15 +101,13 @@ fn scope(name: &str, starts: bool) {
                             "x {x} ch {ch}: {at}"
                         );
                     }
-                    let want: [i16; 5] = std::array::from_fn(|_| t.i16());
-                    let got = [
-                        stats.range.min,
-                        stats.range.max,
-                        stats.mean,
-                        stats.peak_to_peak,
-                        stats.rms,
-                    ];
-                    assert_eq!(got, want, "stats ch {ch}: {at}");
+                    let [low, high, mean, peak_to_peak, rms] = std::array::from_fn(|_| t.i16());
+                    let got = [stats.range.min, stats.range.max, stats.peak_to_peak];
+                    assert_eq!(got, [low, high, peak_to_peak], "stats ch {ch}: {at}");
+                    // Fixed: the original rounds after each sample.
+                    for (got, want) in [(stats.mean, mean), (stats.rms, rms)] {
+                        assert!(got.abs_diff(want) < 2, "{got} {want}, stats ch {ch}: {at}");
+                    }
                     screens += 1;
                 }
                 2 => s.release(),

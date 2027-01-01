@@ -23,6 +23,8 @@ pub struct Channel {
     crossed_at: u32,
     /// Crossing time in samples, between two samples.
     crossing: f32,
+    /// Samples since then.
+    since: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -46,8 +48,14 @@ impl Tuner {
 }
 
 impl Channel {
-    const NEW: Self =
-        Self { frequency: 0.0, state: State::Idle, last: 0, crossed_at: 0, crossing: 0.0 };
+    const NEW: Self = Self {
+        frequency: 0.0,
+        state: State::Idle,
+        last: 0,
+        crossed_at: 0,
+        crossing: 0.0,
+        since: 0,
+    };
 
     fn push(&mut self, v: i16, now: u32) {
         const LOW: i16 = LEVEL - HYSTERESIS;
@@ -62,6 +70,7 @@ impl Channel {
             self.period(v, now);
         }
         self.last = v;
+        self.since = self.since.saturating_add(1);
     }
 
     fn period(&mut self, v: i16, now: u32) {
@@ -74,6 +83,9 @@ impl Channel {
         } else {
             crossing - self.crossing
         };
+        // The original misses whole seconds.
+        let period = period + (self.since / SAMPLE_RATE * SAMPLE_RATE) as f32;
+        self.since = 0;
         self.crossing = crossing;
         self.crossed_at = now;
         let frequency = SAMPLE_RATE as f32 / period;

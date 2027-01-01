@@ -38,6 +38,9 @@ impl Files for Flash {
     fn write(&mut self, name: &str, bytes: &[u8]) -> bool {
         self.adc.paused(|| self.storage.write(name, bytes))
     }
+    fn remove(&mut self, name: &str) {
+        self.adc.paused(|| self.storage.remove(name));
+    }
     fn format(&mut self) {
         self.adc.paused(|| self.storage.format());
     }

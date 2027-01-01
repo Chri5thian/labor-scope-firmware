@@ -1,5 +1,5 @@
 //! Takes the power away at many points in the writes to the flash. All files must still be there,
-//! the one that is being written with its old or its new contents.
+//! the one that is being written with its old or its new contents, or gone if it is being removed.
 
 use std::{collections::BTreeMap, mem};
 
@@ -85,7 +85,7 @@ fn cut(
     mut disk: Vec<u8>,
     (at, bytes): &(usize, Vec<u8>),
     files: &Files,
-    (name, new): (&'static str, &[u8]),
+    (name, new): (&'static str, Option<&[u8]>),
     seed: &mut u32,
 ) {
     let done = random(seed) % (bytes.len() + 1);
@@ -100,7 +100,7 @@ fn cut(
     for other in NAMES {
         let (now, old) = (read(&mut storage, other), files.get(other));
         // A file that is new is empty at first, as in the original.
-        let written = now.as_deref() == Some(new) || old.is_none() && now == Some(vec![]);
+        let written = now.as_deref() == new || old.is_none() && now == Some(vec![]);
         assert!(now.as_ref() == old || other == name && written, "{other} while writing {name}");
     }
     // The next write must work too.
@@ -127,11 +127,16 @@ fn survives_power_cuts() {
     for i in 0..40_000 {
         // The first start is a write too.
         let mut name = "";
-        let mut new = vec![];
+        let mut new = None;
         if i > 0 {
             name = NAMES[random(&mut seed) % NAMES.len()];
-            new = contents(name, &mut seed);
-            assert!(storage.write(name, &new));
+            if random(&mut seed).is_multiple_of(4) {
+                storage.remove(name);
+            } else {
+                let next = contents(name, &mut seed);
+                assert!(storage.write(name, &next));
+                new = Some(next);
+            }
         }
         let changes = mem::take(&mut storage.memory.changes);
 
@@ -148,14 +153,14 @@ fn survives_power_cuts() {
         for change in &changes {
             if look {
                 for _ in 0..8 {
-                    cut(disk.clone(), change, &files, (name, &new), &mut seed);
+                    cut(disk.clone(), change, &files, (name, new.as_deref()), &mut seed);
                 }
                 cuts += 8;
             }
             disk[change.0..][..change.1.len()].copy_from_slice(&change.1);
         }
-        files.insert(name, new);
-        files.remove("");
+        files.remove(name);
+        files.extend(new.map(|new| (name, new)));
     }
     assert!(cuts > 1000 && moves > 5, "{cuts} {moves}");
     assert!(disk == storage.memory.bytes);

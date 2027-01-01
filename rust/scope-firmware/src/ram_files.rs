@@ -44,6 +44,7 @@ impl Files for Flash {
     fn write(&mut self, _: &str, _: &[u8]) -> bool {
         false
     }
+    fn remove(&mut self, _: &str) {}
     fn format(&mut self) {}
     /// Starts the program in the flash.
     fn restart(&mut self) {

@@ -30,6 +30,9 @@ impl Files for Disk {
         self.files.insert(name.into(), bytes.into());
         true
     }
+    fn remove(&mut self, name: &str) {
+        self.files.remove(name);
+    }
     fn format(&mut self) {
         self.files.clear();
     }
@@ -366,10 +369,20 @@ fn factory_protocol() {
     d.events(&[Event::Turn(6), Event::Click]);
     assert_eq!(d.screen(), Screen::Calibration);
     d.events(&[Event::Click]);
-    // Continue without changing the voltages: 0 V three times gives gains of 0 or none.
-    for _ in 0..3 {
-        d.samples(24_000, raw(0));
-        d.events(&[Event::Turn(9), Event::Click]);
+    d.samples(24_000, raw(0));
+    d.events(&[Event::Turn(9), Event::Click]);
+    // It does not go on with a voltage of 0: that input would read 0 V from then on.
+    d.events(&[Event::Turn(9), Event::Click, Event::Turn(-9)]);
+    // The same voltage for all three is of no use either: it starts again.
+    let volts = [Event::Click, Event::Turn(5), Event::Click, Event::Turn(9), Event::Click];
+    for _ in 0..2 {
+        d.events(&volts);
+    }
+    assert!(!d.disk.files.contains_key("calib_0"));
+    d.events(&[Event::Turn(9), Event::Click]);
+    for volt in [-5, 5] {
+        d.samples(24_000, raw(volt).map(|raw| raw + 7));
+        d.events(&volts);
     }
     let (new, old) = (&d.disk.files["calib_0"], &d.disk.files["factory_0"]);
     assert_eq!((new.len(), &new[..168]), (180, &old[..168]));
@@ -392,6 +405,7 @@ fn factory_reset_keeps_the_factory_calibration() {
     d.wait(2500);
     let kept: Vec<_> = d.disk.files.into_iter().collect();
     assert_eq!(kept, [("factory_0".into(), vec![2; 180]), ("factory_2".into(), vec![3; 180])]);
+    assert_eq!(d.disk.writes, 0, "they never left the flash");
 }
 
 /// Board version 3 measures upside down. The calibration screens show the turned values.
@@ -680,16 +694,50 @@ fn a_wider_screen_is_right_at_once() {
 /// A narrower screen while the Scope draws column by column must not stop it.
 #[test]
 fn a_narrower_screen_goes_on_drawing() {
+    for knob in [false, true] {
+        let mut d = Device::new(Disk::default());
+        d.open(Screen::Scope);
+        assert_eq!(d.change(Setting::Time, 1000), 1000);
+        d.change(Setting::Width, 512);
+        d.change(Setting::Scroll, 192);
+        d.samples(200 * 1000, [2048; 3]);
+        if knob {
+            d.open(Screen::Settings);
+            d.events(&[Event::Turn(5), Event::Click, Event::Turn(-2), Event::Click]);
+            d.open(Screen::Scope);
+        } else {
+            d.change(Setting::Width, 128);
+        }
+        let settings = d.settings(Request::Settings);
+        assert_eq!([Setting::Width, Setting::Scroll].map(|s| settings.get(s)), [128, 0]);
+        let before = d.settings(Request::Settings).picture.count;
+        d.samples(50 * 1000, [1848; 3]);
+        let after = d.settings(Request::Settings).picture;
+        assert!(after.count > before + 40, "{before} {after:?}");
+        assert_eq!(d.captured()[..40], [976; 40]);
+    }
+}
+
+/// The original then shows columns that are never drawn again.
+#[test]
+fn a_state_of_a_wider_screen_shows_the_signal() {
     let mut d = Device::new(Disk::default());
     d.open(Screen::Scope);
-    assert_eq!(d.change(Setting::Time, 1000), 1000);
-    d.samples(200 * 1000, [2048; 3]);
+    d.change(Setting::Width, 512);
+    d.change(Setting::Scroll, 192);
+    d.settings(Request::SaveState(0));
     d.change(Setting::Width, 128);
-    let before = d.settings(Request::Settings).picture.count;
-    d.samples(50 * 1000, [1848; 3]);
-    let after = d.settings(Request::Settings).picture;
-    assert!(after.count > before + 40, "{before} {after:?}");
-    assert_eq!(d.captured()[..40], [976; 40]);
+    assert_eq!(d.settings(Request::LoadState(0)).get(Setting::Scroll), 0);
+}
+
+/// The original adds them as f32, and then shows 5.07 V.
+#[test]
+fn a_long_average_is_right() {
+    let mut scope = scope_core::scope::Scope::new();
+    scope.run();
+    (0..1_000_000).for_each(|_| scope.push([5000; 3]));
+    let done = scope.read(0, &mut []);
+    assert_eq!((done.mean, done.rms), (5000, 5000));
 }
 
 /// The original only adds to the picture while it shows, so that parts of different moments are next

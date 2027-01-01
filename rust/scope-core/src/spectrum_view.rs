@@ -295,7 +295,7 @@ impl SpectrumView {
             Item::MagnitudeTop => label!("{}V", self.volts),
             Item::FrequencyScale => scale(spectrum.log_frequency),
             Item::FrequencyMax => label!("{}Hz", spectrum.max_frequency),
-            Item::BlockSize => label!("{}", spectrum.size()),
+            Item::BlockSize => label!("{}", spectrum.next_size()),
             Item::Grid => label!("{}", if self.grid { "On" } else { "Off" }),
             Item::Peak | Item::Cursor => {
                 let (frequency, value, width) = if item == Item::Peak {
@@ -315,7 +315,7 @@ impl SpectrumView {
     pub fn save(&self, spectrum: &Spectrum, ac: &[bool; CHANNELS]) -> [u8; 17] {
         let mut out = [0; 17];
         out[..CHANNELS].copy_from_slice(&ac.map(u8::from));
-        out[4..8].copy_from_slice(&(spectrum.size() as u32).to_le_bytes());
+        out[4..8].copy_from_slice(&(spectrum.next_size() as u32).to_le_bytes());
         out[8..12].copy_from_slice(&spectrum.max_frequency.to_le_bytes());
         out[12..].copy_from_slice(&[
             self.channel,

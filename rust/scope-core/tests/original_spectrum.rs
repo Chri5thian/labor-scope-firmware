@@ -54,6 +54,7 @@ fn numbers(name: &str) {
     for case in 0..t.u32() {
         let size = t.u16() as usize;
         let mut s = Spectrum::new();
+        s.resizes_stopped = true;
         s.set_size(size);
         let mut columns = [0; COLUMNS];
         (0..1024).for_each(|_| s.push([0; 3]));
@@ -128,6 +129,7 @@ fn view(name: &str) {
     let mut pictures = 0;
     for scenario in 0..t.u32() {
         let mut spectrum = Spectrum::new();
+        spectrum.resizes_stopped = true;
         let mut view = SpectrumView::new();
         let mut ui = Ui::new();
         SpectrumView::enter(&mut ui);

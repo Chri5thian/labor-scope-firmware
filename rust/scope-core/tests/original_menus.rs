@@ -191,6 +191,7 @@ fn calibration(name: &str) {
     let mut t = Tape::open(name);
     for _ in 0..t.u32() {
         let mut view = CalibrationView::new();
+        view.accepts_all = true;
         let mut averager = Averager::default();
         let mut raw = [0; 3];
         let zero = Calibration { offset: 0, gain_below: 0.0, gain_above: 0.0 };
@@ -430,6 +431,7 @@ fn frames(name: &str) {
             saver: ScreenSaver::new(),
             log: Vec::new(),
         };
+        device.calibration_view.accepts_all = true;
         let start = t.u32();
         device.settings = Settings::from_bytes(&t.array()).unwrap();
         device.overlay.event(None, start);

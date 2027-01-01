@@ -61,6 +61,11 @@ impl Files for Disk<'_> {
         file[..bytes.len()].copy_from_slice(bytes);
         true
     }
+    fn remove(&mut self, name: &str) {
+        if !self.worn {
+            self.files.remove(name);
+        }
+    }
     fn format(&mut self) {
         self.log.borrow_mut().push(Out::Format);
         if !self.worn {
@@ -232,6 +237,8 @@ fn replay(name: &str) {
         let mut app = Box::new(App::new());
         app.settings_view.version = "v1.0";
         app.scope_waits = true;
+        app.spectrum.resizes_stopped = true;
+        app.calibration_view.accepts_all = true;
         app.lissajous_view.late = 8;
         app.start(&mut disk, board.max(0) as u8, start);
         // Fixed: the original keeps too few old columns when Scope Width grows after the start.
@@ -293,7 +300,19 @@ fn replay(name: &str) {
                 app.serial(byte, &mut disk, reply);
             }
 
-            let want = t.outs();
+            let mut want = t.outs();
+            // Fixed: the original also erases the factory's calibration, and writes it again.
+            let at = |wanted| want.iter().position(|out| *out == wanted);
+            if let (Some(from), Some(to)) = (at(Out::Format), at(Out::Restart))
+                && to > from + 1
+            {
+                for out in want.drain(from..to) {
+                    // Lost, as this one could not be written.
+                    if let Out::Read(name, 0) = out {
+                        disk.files.remove(&name);
+                    }
+                }
+            }
             assert_eq!(log.take(), want, "{}", t.at());
             assert_eq!(app.overlay.current() as u8, t.u8(), "{}", t.at());
             t.u8();

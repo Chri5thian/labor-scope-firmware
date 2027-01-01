@@ -25,6 +25,7 @@ impl Files for NoFiles {
     fn write(&mut self, _: &str, _: &[u8]) -> bool {
         false
     }
+    fn remove(&mut self, _: &str) {}
     fn format(&mut self) {}
     fn restart(&mut self) {}
 }

@@ -5,7 +5,7 @@ use core::{mem, ptr, slice};
 
 use littlefs_rust_core::{
     Lfs, LfsConfig, LfsFile, LfsFileConfig, lfs_file_close, lfs_file_opencfg, lfs_file_read,
-    lfs_file_write, lfs_format, lfs_mount, lfs_type::lfs_open_flags::*, lfs_unmount,
+    lfs_file_write, lfs_format, lfs_mount, lfs_remove, lfs_type::lfs_open_flags::*, lfs_unmount,
 };
 
 /// Bytes that are erased at once.
@@ -83,12 +83,13 @@ impl<M: Memory> Storage<M> {
         })
     }
 
-    fn open(&mut self, name: &str, flags: i32, act: impl FnOnce(*mut Lfs, *mut LfsFile)) -> bool {
-        // Ends with a zero, as C wants it.
-        let mut path = [0; 16];
-        path[..name.len()].copy_from_slice(name.as_bytes());
-        assert!(path[15] == 0);
+    /// Also fine if there is no such file.
+    pub fn remove(&mut self, name: &str) {
+        self.run(|lfs, _| lfs_remove(lfs, path(name).as_ptr()));
+    }
 
+    fn open(&mut self, name: &str, flags: i32, act: impl FnOnce(*mut Lfs, *mut LfsFile)) -> bool {
+        let path = path(name);
         let config = LfsFileConfig {
             buffer: (&raw mut self.file).cast(),
             attrs: ptr::null_mut(),
@@ -138,6 +139,14 @@ impl<M: Memory> Storage<M> {
         self.lfs.lookahead.buffer = config.lookahead_buffer.cast();
         act(&mut self.lfs, &config)
     }
+}
+
+/// Ends with a zero, as C wants it.
+fn path(name: &str) -> [u8; 16] {
+    let mut path = [0; 16];
+    path[..name.len()].copy_from_slice(name.as_bytes());
+    assert!(path[15] == 0);
+    path
 }
 
 unsafe extern "C" fn read<M: Memory>(

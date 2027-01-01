@@ -53,6 +53,7 @@ pub trait Files {
     fn read(&mut self, name: &str, bytes: &mut [u8]) -> bool;
     /// Writes from the start of the file, and makes it if needed. False if it cannot be opened.
     fn write(&mut self, name: &str, bytes: &[u8]) -> bool;
+    fn remove(&mut self, name: &str);
     /// Removes all files. The original goes on when this fails.
     fn format(&mut self);
     /// Starts the device again. The original does that 10 ms later and goes on until then.
@@ -125,7 +126,7 @@ pub struct App {
     averager: Averager,
     /// The last ADC values on the two screens that average.
     raw: [u16; CHANNELS],
-    calibration_view: CalibrationView,
+    pub calibration_view: CalibrationView,
     calibration_files: [CalibrationFile; CHANNELS],
 
     pub scope: Scope,
@@ -136,7 +137,7 @@ pub struct App {
     scope_view: ScopeView,
     lissajous: Lissajous,
     pub lissajous_view: LissajousView,
-    spectrum: Spectrum,
+    pub spectrum: Spectrum,
     spectrum_view: SpectrumView,
     voltmeter: Voltmeter,
     voltmeter_view: VoltmeterView,
@@ -309,7 +310,15 @@ impl App {
             Screen::Tuner => self.tuner_view.event(event, ui, time).map(Request::Go),
             Screen::State => self.state.event(event),
             Screen::Settings => {
-                self.settings_view.event(event, &mut self.settings, &mut self.scope)
+                let width = self.scope.width;
+                let request = self.settings_view.event(event, &mut self.settings, &mut self.scope);
+                // The original can keep a place past the end of a narrower screen, and then the
+                // picture stands still.
+                if self.scope.width != width && !self.scope_waits {
+                    self.scope.set_width(self.scope.width);
+                    self.scope_view.follow_width(&self.scope);
+                }
+                request
             }
             Screen::Menu => self.menu.event(event).map(Request::Go),
             Screen::Calibration => {
@@ -479,6 +488,10 @@ impl App {
         let ac = &mut self.input.ac;
         // INFALLIBLE: the ranges have the lengths of the parts.
         self.scope_view.restore(file[8..44].as_array().unwrap(), &mut self.scope, ac);
+        if !self.scope_waits {
+            // The state can be of a wider screen.
+            self.scope_view.follow_width(&self.scope);
+        }
         self.lissajous_view.restore(file[44..76].as_array().unwrap(), &mut self.lissajous, ac);
         self.spectrum_view.restore(file[76..93].as_array().unwrap(), &mut self.spectrum, ac);
         self.voltmeter_view.restore([file[96], file[97]]);
@@ -727,17 +740,14 @@ fn fit(points: &[Point; POINTS]) -> Calibration {
     Calibration { offset, gain_below: gain, gain_above: gain }
 }
 
-/// Removes everything but the factory's calibration.
+/// Removes everything but the factory's calibration. The original erases that too and writes it
+/// again, so it is lost if the power goes off in between.
 fn factory_reset(files: &mut impl Files) {
-    let kept = FACTORY.map(|name| {
-        let mut file: CalibrationFile = [0; _];
-        files.read(name, &mut file).then_some(file)
-    });
-    files.format();
-    for (name, file) in FACTORY.iter().zip(kept) {
-        if let Some(file) = file {
-            files.write(name, &file);
-        }
+    let found = FACTORY.map(|name| files.read(name, &mut [0; size_of::<CalibrationFile>()]));
+    if found.contains(&true) {
+        [SETTINGS].iter().chain(&CALIBRATION).chain(&STATE).for_each(|name| files.remove(name));
+    } else {
+        files.format();
     }
     files.restart();
 }

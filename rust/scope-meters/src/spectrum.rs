@@ -30,6 +30,9 @@ pub struct Spectrum {
     wanted: usize,
     count: usize,
     running: bool,
+    /// As the original: a stopped one also takes another size, which does not fit the block that
+    /// stays. Only to compare with the recordings of the original.
+    pub resizes_stopped: bool,
     samples: [[i16; MAX_SIZE]; CHANNELS],
     work: [Complex; MAX_SIZE / 2],
     bins: [f32; MAX_SIZE / 2],
@@ -46,6 +49,7 @@ impl Spectrum {
             wanted: 1024,
             count: 0,
             running: true,
+            resizes_stopped: false,
             samples: [[0; MAX_SIZE]; CHANNELS],
             work: [[0.0; 2]; MAX_SIZE / 2],
             bins: [0.0; MAX_SIZE / 2],
@@ -73,6 +77,9 @@ impl Spectrum {
         if !self.running {
             self.count = 0;
             self.running = true;
+            if !self.resizes_stopped {
+                self.size = self.wanted;
+            }
         }
     }
 
@@ -86,11 +93,16 @@ impl Spectrum {
         self.size
     }
 
+    /// What the menu shows and a state keeps: a stopped one still has its old size.
+    pub fn next_size(&self) -> usize {
+        if self.running || self.resizes_stopped { self.size } else { self.wanted }
+    }
+
     pub fn wanted_size(&self) -> usize {
         self.wanted
     }
 
-    /// Takes effect after the current block. Other numbers become a power of two in range.
+    /// Takes effect after the current block, or when it runs again. Other numbers become a power of two in range.
     pub fn set_size(&mut self, size: usize) {
         self.wanted = size.clamp(MIN_SIZE, MAX_SIZE).next_power_of_two();
     }
@@ -121,9 +133,11 @@ impl Spectrum {
         self.use_size();
     }
 
-    /// Takes the wanted size now, and starts a new block if it runs.
+    /// Takes the wanted size now and starts a new block, if it runs.
     pub fn use_size(&mut self) {
-        self.size = self.wanted;
+        if self.running || self.resizes_stopped {
+            self.size = self.wanted;
+        }
         if self.running {
             self.count = 0;
         }
