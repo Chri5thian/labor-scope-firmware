@@ -1,0 +1,118 @@
+/* The colours of the window of Labor Scope. Always dark, whatever the browser prefers. */
+html.navy, html.light, html.rust, html.coal, html.ayu {
+    --ground: #14181c;
+    --panel: #1b2127;
+    --ink: #0a0c0f;
+    --edge: #2b343c;
+    --print: #e9ecec;
+    --faint: #9aa5ad;
+    --orange: #ff9d2e;
+    --din: Bahnschrift, "DIN Alternate", "D-DIN", system-ui, sans-serif;
+
+    --bg: var(--ground);
+    --fg: #ccd3d7;
+    --sidebar-bg: var(--panel);
+    --sidebar-fg: var(--faint);
+    --sidebar-active: var(--print);
+    --sidebar-non-existant: #5c6870;
+    --sidebar-spacer: var(--edge);
+    --sidebar-header-border-color: var(--edge);
+    --scrollbar: #343e47;
+    --icons: var(--faint);
+    --icons-hover: var(--print);
+    --links: var(--orange);
+    --inline-code-color: var(--print);
+    --theme-popup-bg: var(--panel);
+    --theme-popup-border: var(--edge);
+    --theme-hover: var(--edge);
+    --quote-bg: var(--panel);
+    --quote-border: var(--edge);
+    --table-border-color: var(--edge);
+    --table-header-bg: transparent;
+    --table-alternate-bg: transparent;
+    --searchbar-border-color: var(--edge);
+    --searchbar-bg: var(--ink);
+    --searchbar-fg: var(--print);
+    --searchbar-shadow-color: transparent;
+    --searchresults-header-fg: var(--faint);
+    --searchresults-border-color: var(--edge);
+    --searchresults-li-bg: var(--panel);
+    --search-mark-bg: var(--orange);
+    --copy-button-filter: invert(70%);
+    --copy-button-filter-hover: invert(95%);
+    --content-max-width: 800px;
+    color-scheme: dark;
+}
+
+#mdbook-theme-toggle, #mdbook-theme-list { display: none !important; }
+
+body { font-family: system-ui, "Segoe UI", sans-serif; }
+.content { line-height: 1.6; }
+.content main { padding-bottom: 48px; }
+.content h1, .content h2, .content h3, .content h4, .menu-title, .sidebar, .content th {
+    font-family: var(--din);
+    font-weight: 500;
+    color: var(--print);
+}
+.content h1 { font-size: 3.4rem; line-height: 1.15; margin: 0.6em 0 0.5em; text-wrap: balance; }
+.content h2 { font-size: 2.3rem; margin-top: 1.9em; }
+.content h3 { font-size: 1.85rem; margin-top: 1.7em; }
+.content h1 a:link, .content h2 a:link, .content h3 a:link, .content h4 a:link { color: inherit; }
+.content a:link, .content a:visited { text-decoration: underline; text-decoration-color: #ff9d2e66; text-underline-offset: 3px; }
+.content a:hover { text-decoration-color: currentcolor; }
+.content .header { text-decoration: none !important; }
+.content strong { color: var(--print); font-weight: 600; }
+:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+
+.menu-title { font-size: 1.8rem; }
+#mdbook-menu-bar { background: var(--ground); border-bottom: 1px solid var(--edge); }
+
+.sidebar { border-right: 1px solid var(--edge); font-size: 1.5rem; }
+.sidebar .part-title { color: var(--faint); font-weight: 400; font-size: 1.3rem; margin-top: 22px; }
+.chapter li.chapter-item { line-height: 1.4; }
+.chapter li a { padding-left: 10px; border-left: 2px solid transparent; font-weight: 400; }
+.chapter li a.active { color: var(--print); border-color: var(--orange); }
+.on-this-page { border-inline-start: 1px solid var(--edge); }
+.on-this-page a.current-header { border-color: transparent; }
+.sidebar code { font: inherit; }
+
+/* The pictures have the colour of the page themselves. */
+.content img { border: 1px solid var(--edge); border-radius: 8px; max-width: 100%; height: auto; }
+
+.content pre { background: var(--ink); border: 1px solid var(--edge); border-radius: 8px; }
+.content pre > code.hljs, .content pre > code { background: transparent; color: var(--print); padding: 14px 16px; }
+.content :not(pre) > code { background: var(--panel); border-radius: 4px; padding: 0.1em 0.35em; }
+
+/* Rows with lines between them, as below the signals in the window. */
+.content table { margin: 1.2em 0; width: 100%; }
+.content table td, .content table th { border: 0; border-bottom: 1px solid var(--edge); padding: 9px 16px 9px 0; text-align: left; vertical-align: top; }
+.content table thead { border: 0; }
+.content table thead tr { border: 0; }
+.content table th { color: var(--faint); font-weight: 400; }
+.content table tbody tr:last-child td { border-bottom: 0; }
+.content table thead:not(:has(th:not(:empty))) { display: none; }
+.content table thead:not(:has(th:not(:empty))) + tbody td:first-child { white-space: nowrap; }
+
+.nav-chapters { color: #5c6870; }
+.nav-chapters:hover { color: var(--print); }
+
+@media (max-width: 620px) {
+    .content h1 { font-size: 2.8rem; }
+    .content table td, .content table th { padding-right: 12px; }
+}
+
+/* Paper is white. */
+@media print {
+    html.navy, html.light, html.rust, html.coal, html.ayu {
+        --ground: #fff;
+        --panel: #eef0f1;
+        --ink: #f6f7f7;
+        --edge: #c4cbd0;
+        --print: #14181c;
+        --faint: #4d575f;
+        --orange: #8a4b00;
+        --fg: #14181c;
+        color-scheme: light;
+    }
+    .hljs span { color: inherit !important; }
+}

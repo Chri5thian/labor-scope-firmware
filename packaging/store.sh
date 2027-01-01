@@ -54,6 +54,7 @@ SHA256:
 END
 )
 
+# dnf keeps what it read for two days, but each new website signs the packages again.
 cat > labor-scope.repo <<END
 [labor-scope]
 name=Labor Scope
@@ -62,6 +63,7 @@ gpgkey=$url/labor-scope.asc
 gpgcheck=1
 repo_gpgcheck=1
 enabled=1
+metadata_expire=0
 END
 rpmsign --define "_gpg_name $key" --addsign rpm/*.rpm
 createrepo_c rpm

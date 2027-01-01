@@ -182,7 +182,7 @@ jobs:
           path: rust/labor-scope/labor-scope-*.*
           if-no-files-found: error
 
-  # The folder that packages.yml puts online, with a key that is thrown away. The real apt, dnf and pacman install
+  # The folder that pages.yml puts online, with a key that is thrown away. The real apt, dnf and pacman install
   # from it with the commands of docs/install.md.
   store:
     needs: program

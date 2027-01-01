@@ -1,0 +1,94 @@
+# Puts two things on GitHub Pages: the website, and the folder from which apt, dnf and pacman install and update
+# labor-scope: https://chri5thian.github.io/labor-scope-firmware/ and .../packages/
+# Each time replaces everything there, so it always makes both. The website comes from main. The packages come from the
+# newest release that is not a pre-release; before there is one, there is only the website.
+#
+# It signs the packages with the key in the secret PACKAGES_KEY. Without that it stops, and what is online stays.
+# In the settings of the repository, Pages takes "GitHub Actions" as its source, and the environment github-pages may be used
+# by main and by tags that start with v.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - website/**
+      - README.md
+      - "*.png"
+      - "*.jpg"
+      - packaging/store.sh
+      - .github/workflows/pages.yml
+  release:
+    # Not for a version that is only to try out.
+    types: [released]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: pages
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # A release of an old version must not bring back its pages.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: mdBook
+        run: |
+          file=mdbook-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSLO "https://github.com/rust-lang/mdBook/releases/download/v0.5.4/$file"
+          echo "3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7  $file" | sha256sum -c
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$file" -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Website
+        run: python3 -I website/build.py site
+      # Without a tag gh takes the newest release. So a fix of an old version does not replace a newer one.
+      - name: Files of the newest release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          case "$tag" in
+            "") echo "There is no release yet, so no packages."; exit ;;
+            # It stops, so that the packages that are online stay.
+            *-*) echo "$tag is a beta, but it is marked as the latest release."; exit 1 ;;
+          esac
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir files \
+            --pattern '*.deb' --pattern '*.rpm' --pattern '*.pkg.tar.zst'
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # Without the key, as this runs scripts of others.
+      - name: Tools for the packages
+        if: steps.release.outputs.tag
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y createrepo-c libarchive-tools pacman-package-manager
+      - name: Sign the packages
+        if: steps.release.outputs.tag
+        env:
+          PACKAGES_KEY: ${{ secrets.PACKAGES_KEY }}
+        run: packaging/store.sh files https://chri5thian.github.io/labor-scope-firmware/packages site/packages
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  online:
+    needs: site
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,0 +1,18 @@
+[book]
+title = "Labor Scope"
+description = "See, measure and record the three channels of a Labor Scope on the computer"
+language = "en"
+src = "src"
+
+[output.html]
+theme = "theme"
+default-theme = "navy"
+preferred-dark-theme = "navy"
+additional-css = ["theme/site.css"]
+no-section-label = true
+smart-punctuation = false
+git-repository-url = "https://github.com/Chri5thian/labor-scope-firmware"
+site-url = "/labor-scope-firmware/"
+
+[output.html.playground]
+runnable = false
