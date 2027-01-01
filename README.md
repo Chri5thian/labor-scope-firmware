@@ -3,15 +3,13 @@
 A rewrite of the firmware (v1.0) of the Labor Scope, the oscilloscope add-on for the
 Erica Synths x Moritz Klein EDU DIY Labor. Unofficial and unfinished.
 
-**There is no hardware code yet, so this cannot be put on a Scope.**
+**This has never run on a real Scope, only in an emulator.**
 
-Done in `rust/scope-core`: input calibration and AC coupling, scope capture and trigger, all
-screens with their menus, the settings, the calibration wizard and all drawing functions. Also the
-program around them (`app.rs`): power-on, the main loop, what goes in the files, and the USB and
-serial protocols.
-
-To do: the file system in flash, and the drivers for the inputs, knob, lights, display, USB and
-serial port.
+- `rust/scope-core`: all behaviour, without hardware. Every screen and menu, the measurements, the
+  settings, the files, and the program around them.
+- `rust/scope-firmware`: the drivers for the chip. It builds in two variants, see below.
+- `rust/littlefs-rust-core`: the file system, with four faults of the published version repaired.
+- `rust/labor-scope`: a program for the computer.
 
 ## On the computer
 
@@ -52,6 +50,25 @@ own: it is the audio output of the Labor, so its height follows the volume there
 In the window: turn a knob by dragging, scrolling or with the arrow keys, click a jack to show or
 hide its channel. Keys: R record, S save the picture, H hold, O overlay, 1 to 3 channels.
 
+## On the Scope
+
+    cd rust/scope-firmware
+    cargo ram                       # two programs that run from RAM only
+    python -I uf2.py target/ram/thumbv8m.main-none-eabihf/release/first-test
+    python -I uf2.py target/ram/thumbv8m.main-none-eabihf/release/scope-firmware
+
+`uf2.py` only makes a file. The chip takes it as a USB drive, in BOOTSEL mode. The programs for RAM
+have no code to change the flash: the original firmware and the files stay, and come back when the
+Scope is switched off and on. Nothing is saved then.
+
+1. `first-test` shows a picture and blinks the LEDs. After 5 seconds it also tells whether it can
+   read the calibration.
+2. `scope-firmware` is the whole program.
+
+`cargo build --release` makes the variant for the flash. **It replaces the original firmware, and it
+erases all files, with the calibration from the factory, if it cannot read them.** Make a backup of
+all 4 MB first.
+
 ## Files that are not in this repository
 
 Fonts, pictures and test recordings come from Erica Synths' firmware, so they are not included.
@@ -61,14 +78,18 @@ Without them the code does not build. You need your own backup of a Scope with f
 
 The recordings in `rust/scope-core/tests/vectors` are made with `analysis/ghidra/EmuVec.java`,
 which runs the original functions in Ghidra's emulator. `EmuApp.java` runs the original's whole
-main program, from power-on.
+main program, from power-on. `EmuFirmware.java` and `firmware.py` play such a recording on the whole
+program of `rust/scope-firmware`, with its interrupts and DMA.
 
 ## Test
 
     cd rust/scope-core
     cargo test --release
+    cd ../usb-test
+    cargo test
 
-This replays the recordings. Every result and every pixel must be the same as the original's.
+This replays the recordings. Every result and every pixel must be the same as the original's, and
+every byte that it writes to the flash.
 
 ## Known differences from the original
 
@@ -78,5 +99,13 @@ This replays the recordings. Every result and every pixel must be the same as th
   past its table of times. This version uses the slowest preset.
 - Settings or state file with values that no menu can set: the original uses them to read past its
   tables. This version takes the last value of the table.
-- The original hangs when the brightness changes while a picture is still on its way to the display.
-  The program for the chip has to wait instead.
+- The original hangs when the brightness changes while a picture is still on its way to the display,
+  and when a sample comes in at the very moment that it stops sampling to use a file. This version
+  waits.
+- Samples wait in a queue for the main loop. The original handles each one in its interrupt.
+- It tries three times to read the files before it erases them all. The original tries once.
+- A factory reset also stops the sampling, and the settings file is opened twice to save it.
+- USB: a request that came in pieces or with extra bytes cannot block the port, a configuration
+  above 1 is refused, and a reply can wait behind the one before it.
+- The serial port takes more than 255 bytes in one pass of the main loop.
+- The code for a second flash chip is left out. The Scope has none.

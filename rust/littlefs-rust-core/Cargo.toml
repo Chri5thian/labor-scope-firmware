@@ -1,0 +1,27 @@
+[package]
+name = "littlefs-rust-core"
+version = "0.1.0"
+edition = "2021"
+description = "Port of LittleFS to unsafe rust"
+license = "BSD-3-Clause"
+repository = "https://github.com/light-player/littlefs-rust"
+publish = false
+
+[features]
+alloc = []
+default = [
+    "alloc",
+    "loop_limits",
+]
+log = ["dep:log"]
+loop_limits = []
+migrate = []
+multiversion = []
+no_malloc = []
+readonly = []
+shrink = []
+slow_tests = []
+std = []
+
+[dependencies]
+log = { version = "0.4", optional = true }

@@ -1,0 +1,10 @@
+[package]
+name = "usb-test"
+version = "0.1.0"
+edition = "2024"
+description = "Tests the USB port of scope-firmware on the computer"
+publish = false
+
+[dev-dependencies]
+heapless = "0.9"
+usb-device = { version = "0.3", features = ["control-buffer-256"] }

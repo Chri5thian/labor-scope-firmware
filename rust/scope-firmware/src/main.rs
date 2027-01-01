@@ -1,0 +1,84 @@
+//! The Labor Scope's program on its own chip. All behaviour is in `scope-core`, this is the
+//! hardware around it.
+#![no_std]
+#![no_main]
+
+use panic_halt as _;
+use scope_core::app::App;
+
+mod adc;
+mod board;
+mod display;
+#[cfg_attr(feature = "ram", path = "ram_files.rs")]
+mod files;
+mod leds;
+mod panel;
+mod uart;
+mod usb;
+
+/// Too large for the stack.
+#[cfg_attr(feature = "ram", unsafe(link_section = ".app"))]
+static mut APP: App = App::new();
+
+#[rp235x_hal::entry]
+fn main() -> ! {
+    let app = &raw mut APP;
+    // SAFETY: only here, and this runs once.
+    let app = unsafe { &mut *app };
+
+    let (mut p, usb_clock) = board::start();
+    panel::start();
+    let (adc, mut samples) = adc::new(p.ADC, &p.RESETS);
+    let mut leds = leds::Leds::start(p.PWM);
+    let mut display = display::Display::start(p.SPI0, &p.RESETS);
+    let mut uart = uart::Uart::start(p.UART1, &p.RESETS);
+    let board = board::revision();
+    let mut files = files::Flash::mount(adc);
+    app.start(&mut files, board, board::millis());
+    files.adc.start();
+    let mut usb = usb::Usb::start(p.USB, p.USB_DPRAM, usb_clock, &mut p.RESETS);
+
+    let mut last_frame = 0;
+    loop {
+        if let Some(request) = usb.request() {
+            app.usb_request(&request);
+        }
+        if usb.is_empty()
+            && let Some(part) = app.usb_part()
+        {
+            usb.send(&part);
+        }
+
+        // The original handles each sample in the interrupt, so before what comes now.
+        while let Some(raw) = samples.dequeue() {
+            app.sample(raw);
+        }
+        app.update();
+
+        let time = board::millis();
+        for event in panel::events() {
+            app.event(event, &mut files, time);
+        }
+
+        let time = board::millis();
+        if time.wrapping_sub(last_frame) > 10 {
+            last_frame = time;
+            let out = app.frame(&mut files, time);
+            if let Some((a, b)) = out.leds {
+                leds.set(a, b);
+            }
+            if let Some(contrast) = out.contrast {
+                display.contrast(contrast);
+            }
+            display.send(&app.canvas.pixels);
+        }
+
+        // The service program asks for averages.
+        while let Some(raw) = samples.dequeue() {
+            app.sample(raw);
+        }
+        while let Some(byte) = uart.read() {
+            app.serial(byte, &mut files, |reply| uart.send(reply));
+        }
+    }
+}
