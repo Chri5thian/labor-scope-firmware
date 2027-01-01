@@ -174,10 +174,8 @@ of a Scope with firmware v1.0:
 
     python -I rust/extract_assets.py dump/labor_scope_backup.bin rust/scope-core/assets
 
-The recordings in `rust/scope-core/tests/vectors` are made with `analysis/ghidra/EmuVec.java`,
-which runs the original functions in Ghidra's emulator. `EmuApp.java` runs the original's whole
-main program, from power-on. `EmuFirmware.java` and `firmware.py` play such a recording on the whole
-program of `rust/scope-firmware`, with its interrupts and DMA.
+The recordings in `rust/scope-core/tests/vectors` were made by running the original firmware in an emulator: single
+functions, and the whole program from power-on. The scripts for that are not included either.
 
 ## Test
 
