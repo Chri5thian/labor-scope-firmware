@@ -33,6 +33,17 @@ class Scope:
     def set(self, **changes: str | float) -> dict[str, str]:
         """Changes settings, such as `set(time=5, range2="500mV", offset=-1.2)`, and gives all as
         they became. Without the number of a channel, range, offset and coupling are for all three.
+        Write a name such as lissajous-time with an underscore: `set(lissajous_time=500)`.
+        """
+
+    def load_state(self, number: int) -> dict[str, str]:
+        """Takes the settings of the measuring screens from a state, 1 to 8, and gives all as they
+        became.
+        """
+
+    def save_state(self, number: int, *, overwrite: bool = False) -> None:
+        """Saves the settings of the measuring screens in a state, 1 to 8. It replaces a filled one
+        only with `overwrite=True`.
         """
 
     def read(

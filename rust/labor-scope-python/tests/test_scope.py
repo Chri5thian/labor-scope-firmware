@@ -42,7 +42,7 @@ def read_wav(path):
 
 
 def test_settings(scope):
-    assert scope.settings["time"] == "1ms" and len(scope.settings) == 22
+    assert scope.settings["time"] == "1ms" and len(scope.settings) == 52
     settings = scope.set(time=5, range2="500mV", offset=-1.2, show="1+2", width=np.int64(256))
     assert settings == scope.settings
     assert [settings[f"range{ch}"] for ch in (1, 2, 3)] == ["5V", "500mV", "5V"]
@@ -55,6 +55,19 @@ def test_settings(scope):
     with pytest.raises(ValueError, match="range: choose from 5V"):
         scope.set(time=7, range="7V")
     assert scope.settings == settings, "a wrong value changes nothing"
+
+
+def test_states(scope):
+    assert scope.set(lissajous_time=500, screen="tuner")["lissajous-time"] == "500ms"
+    with pytest.raises(OSError, match="State 2 of the Scope is empty"):
+        scope.load_state(2)
+    scope.save_state(2)
+    scope.set(lissajous_time=10)
+    with pytest.raises(OSError, match="filled already"):
+        scope.save_state(2)
+    assert scope.load_state(2)["lissajous-time"] == "500ms"
+    with pytest.raises(ValueError, match="states 1 to 8"):
+        scope.save_state(9, overwrite=True)
 
 
 def test_picture(scope):

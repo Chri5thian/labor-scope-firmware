@@ -42,8 +42,11 @@ fn wrong(why: impl std::fmt::Display) -> PyErr {
 
 /// An error while talking to the Scope.
 fn broken(e: io::Error) -> PyErr {
-    if e.kind() == io::ErrorKind::Unsupported {
+    use io::ErrorKind::{AlreadyExists, NotFound, Unsupported};
+    if matches!(e.kind(), Unsupported | AlreadyExists | NotFound) {
         PyOSError::new_err(e)
+    } else if e.kind() == io::ErrorKind::InvalidInput {
+        wrong(e)
     } else if e.get_ref().is_some() {
         PyConnectionError::new_err(e)
     } else {
@@ -153,7 +156,8 @@ impl Scope {
     }
 
     /// Changes settings, such as `set(time=5, range2="500mV", offset=-1.2)`, and gives all as they
-    /// became. Without the number of a channel, range, offset and coupling are for all three.
+    /// became. Without the number of a channel, range, offset and coupling are for all three. Write
+    /// a name such as lissajous-time with an underscore: `set(lissajous_time=500)`.
     #[pyo3(signature = (**changes))]
     fn set<'py>(
         &self,
@@ -162,9 +166,23 @@ impl Scope {
     ) -> PyResult<Bound<'py, PyDict>> {
         let mut parsed = Vec::new();
         for (name, value) in changes.into_iter().flatten() {
+            let name = name.to_string().replace('_', "-");
             parsed.extend(settings::parse(&format!("{name}={value}")).map_err(wrong)?);
         }
         dict(py, &self.with(py, |source| source.change(&parsed))?)
+    }
+
+    /// Takes the settings of the measuring screens from a state, 1 to 8, and gives all as they
+    /// became.
+    fn load_state<'py>(&self, py: Python<'py>, number: u8) -> PyResult<Bound<'py, PyDict>> {
+        dict(py, &self.with(py, |source| cli::load_state(source, number))?)
+    }
+
+    /// Saves the settings of the measuring screens in a state, 1 to 8. It replaces a filled one only
+    /// with `overwrite=True`.
+    #[pyo3(signature = (number, *, overwrite=false))]
+    fn save_state(&self, py: Python<'_>, number: u8, overwrite: bool) -> PyResult<()> {
+        self.with(py, |source| cli::save_state(source, number, overwrite)).map(drop)
     }
 
     /// The picture on the scope screen.

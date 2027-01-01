@@ -59,15 +59,70 @@ fn mcp_server() {
         serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}),
     );
     assert_eq!(hello["serverInfo"]["name"], "labor-scope");
-    assert!(hello["instructions"].as_str().unwrap().contains("Scope Width"));
+    let instructions = hello["instructions"].as_str().unwrap();
+    for part in ["Scope Width", "range1=5V", "screen=scope", "tool guide"] {
+        assert!(instructions.contains(part), "{part}: {instructions}");
+    }
 
     let tools = ask(2, "tools/list", serde_json::json!({}));
     let mut names: Vec<_> =
         tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
-    let all =
-        ["change_settings", "get_settings", "list_scopes", "measure", "record", "save_picture"];
+    let all = [
+        "change_settings",
+        "get_settings",
+        "guide",
+        "lissajous",
+        "list_scopes",
+        "load_state",
+        "measure",
+        "record",
+        "save_picture",
+        "save_state",
+        "spectrum",
+        "tuner",
+        "voltmeter",
+    ];
     assert_eq!(names, all);
+
+    // The guide, whatever is in it: as resources, as a tool and for the prompt.
+    let resources = ask(20, "resources/list", serde_json::json!({}));
+    let resources = resources["resources"].as_array().unwrap();
+    assert!(resources.len() > 1, "{resources:?}");
+    let templates = ask(21, "resources/templates/list", serde_json::json!({}));
+    assert_eq!(templates["resourceTemplates"][0]["uriTemplate"], "labor-scope://guide/{topic}");
+    for resource in resources {
+        let uri = resource["uri"].as_str().unwrap();
+        let read = ask(22, "resources/read", serde_json::json!({"uri": uri}));
+        let text = read["contents"][0]["text"].as_str().unwrap();
+        let topic = uri.strip_prefix("labor-scope://guide").unwrap().trim_start_matches('/');
+        assert!(instructions.contains(topic) && !text.is_empty(), "{topic}");
+        let arguments = match topic {
+            "" => serde_json::json!({}),
+            topic => serde_json::json!({"topic": topic}),
+        };
+        let tool =
+            ask(23, "tools/call", serde_json::json!({"name": "guide", "arguments": arguments}));
+        assert_eq!(tool["content"][0]["text"], text);
+        assert!(!tool["isError"].as_bool().unwrap_or(false), "{tool}");
+    }
+    let nothing =
+        ask(24, "resources/read", serde_json::json!({"uri": "labor-scope://guide/nothing"}));
+    assert!(nothing.is_null(), "an error has no result: {nothing}");
+    let prompts = ask(25, "prompts/list", serde_json::json!({}));
+    let prompt = &prompts["prompts"][0];
+    assert_eq!(prompt["name"], "help-me-with-the-labor");
+    assert_eq!(
+        (&prompt["arguments"][0]["name"], &prompt["arguments"][0]["required"]),
+        (&"goal".into(), &false.into())
+    );
+    for arguments in [serde_json::json!({}), serde_json::json!({"goal": "build a filter"})] {
+        let params = serde_json::json!({"name": "help-me-with-the-labor", "arguments": arguments});
+        let help = ask(26, "prompts/get", params);
+        let text = help["messages"][0]["content"]["text"].as_str().unwrap();
+        let goal = arguments["goal"].as_str().unwrap_or("Ask me first");
+        assert!(text.contains(goal) && text.contains("## Topics"), "{text}");
+    }
 
     let mut call = |id, name: &str, arguments: serde_json::Value| {
         ask(id, "tools/call", serde_json::json!({"name": name, "arguments": arguments}))
@@ -109,6 +164,39 @@ fn mcp_server() {
     );
     let wrong = call(13, "change_settings", serde_json::json!({"settings": {"speed": 5}}));
     assert!(wrong["content"][0]["text"].as_str().unwrap().contains("speed: unknown"), "{wrong}");
+    let screen = call(14, "change_settings", serde_json::json!({"settings": {"screen": "tuner"}}));
+    assert_eq!(screen["structuredContent"]["settings"]["screen"], "tuner", "{screen}");
+
+    // Each call has a new demo, so nothing is saved yet.
+    let about = &settings["structuredContent"];
+    assert_eq!(
+        (&about["filled_states"], &about["firmware"]),
+        (&serde_json::json!([]), &"5.0".into())
+    );
+    let saved = call(15, "save_state", serde_json::json!({"number": 2}));
+    assert_eq!(saved["structuredContent"]["filled_states"], serde_json::json!([2]), "{saved}");
+    let empty = call(16, "load_state", serde_json::json!({"number": 2}));
+    assert!(empty["content"][0]["text"].as_str().unwrap().contains("is empty"), "{empty}");
+    assert_eq!(call(17, "save_state", serde_json::json!({"number": 9}))["isError"], true);
+
+    let spectrum = &call(30, "spectrum", serde_json::json!({}))["structuredContent"]["channels"][0];
+    assert!(
+        (spectrum["strongest"][0]["hertz"].as_f64().unwrap() - 440.0).abs() < 20.0,
+        "{spectrum}"
+    );
+    assert!(spectrum["amplitudes"].is_null(), "too many numbers for an AI");
+    let levels = &call(31, "voltmeter", serde_json::json!({"seconds": 0.3}))["structuredContent"];
+    assert!(
+        (levels["channels"][1]["rms"]["now"].as_f64().unwrap() - 2.31).abs() < 0.02,
+        "{levels}"
+    );
+    assert_eq!(call(32, "voltmeter", serde_json::json!({"seconds": 0}))["isError"], true);
+    let notes = &call(33, "tuner", serde_json::json!({}))["structuredContent"]["channels"];
+    assert_eq!((&notes[0]["name"], &notes[1]["name"]), (&"A4".into(), &"A3".into()), "{notes}");
+    assert!(notes[2].is_null(), "{notes}");
+    let figure = &call(34, "lissajous", serde_json::json!({"points": 50}))["structuredContent"];
+    assert_eq!(figure["points"].as_array().unwrap().len(), 50, "{figure}");
+    assert_eq!(call(35, "lissajous", serde_json::json!({"points": 9000}))["isError"], true);
 
     for wrong in [
         serde_json::json!({"range": [7]}),
@@ -133,7 +221,11 @@ fn settings_and_recording() {
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!((&json["run"], &json["range3"]), (&"running".into(), &"5V".into()));
     let table = String::from_utf8(program(&["settings", "--demo"]).stdout).unwrap();
-    assert_eq!(table.lines().count(), 22, "{table}");
+    for name in json.as_object().unwrap().keys() {
+        let found = table.lines().filter(|l| l.split_whitespace().next() == Some(name)).count();
+        assert_eq!(found, 1, "{name}: {table}");
+    }
+    assert!(table.contains("filled states") && table.contains("Lissajous\n"), "{table}");
 
     let set = program(&["set", "--demo", "time=5", "range=200mV", "position=900"]);
     let text = String::from_utf8(set.stdout).unwrap();
@@ -144,6 +236,18 @@ fn settings_and_recording() {
     let set = program(&["set", "--demo", "range=1V", "range2=500mV"]);
     assert_eq!(String::from_utf8(set.stdout).unwrap(), "range1=1V\nrange3=1V\nrange2=500mV\n");
     assert!(set.stderr.is_empty());
+
+    let screen = |args: &[&str]| String::from_utf8(program(args).stdout).unwrap();
+    assert_eq!(screen(&["screen", "--demo"]), "scope\n");
+    assert_eq!(screen(&["screen", "tuner", "--demo"]), "screen=tuner\n");
+    assert!(!program(&["screen", "calibration", "--demo"]).status.success());
+
+    let list = screen(&["state", "list", "--demo"]);
+    assert!(list.lines().count() == 8 && list.starts_with("1 empty"), "{list}");
+    assert!(program(&["state", "save", "3", "--demo"]).status.success());
+    let empty = program(&["state", "load", "3", "--demo"]);
+    assert!(!empty.status.success());
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("State 3 of the Scope is empty"));
 
     let path = std::env::temp_dir().join(format!("labor-scope-take-{}.wav", std::process::id()));
     let _ = std::fs::remove_file(&path);
@@ -159,4 +263,32 @@ fn settings_and_recording() {
     let second = bytes[44..].as_chunks::<4>().0.iter().skip(1).step_by(3);
     let high = second.map(|&b| f32::from_le_bytes(b)).fold(f32::MIN, f32::max);
     assert!((high - 0.4).abs() < 0.01, "{high}");
+}
+
+#[test]
+fn other_screens() {
+    for command in ["spectrum", "voltmeter", "tuner"] {
+        let out = program(&[command, "--demo"]);
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        let table = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(table.lines().count(), 4, "{table}");
+    }
+    let json = |command| {
+        let out = program(&[command, "--demo", "--json"]);
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["channels"].clone()
+    };
+    assert_eq!(json("spectrum")[0]["amplitudes"].as_array().unwrap().len(), 512);
+    assert_eq!(json("tuner")[0]["name"], "A4");
+    assert!((json("voltmeter")[1]["rms"]["max"].as_f64().unwrap() - 2.31).abs() < 0.02);
+
+    let path = std::env::temp_dir().join(format!("labor-scope-figure-{}.csv", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let file = path.to_str().unwrap();
+    assert!(program(&["lissajous", "--demo", file]).status.success());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("right_ch1_v,up_ch2_v\n"), "{text}");
+    assert_eq!(text.lines().count(), 1 + 500);
+    assert!(!program(&["lissajous", "--demo", file]).status.success(), "it exists already");
+    assert!(program(&["lissajous", "--demo", file, "--overwrite"]).status.success());
+    std::fs::remove_file(path).unwrap();
 }

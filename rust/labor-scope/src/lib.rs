@@ -2,6 +2,7 @@
 //! server all use this.
 
 pub mod cli;
+mod guide;
 pub mod link;
 pub mod mcp;
 pub mod meters;

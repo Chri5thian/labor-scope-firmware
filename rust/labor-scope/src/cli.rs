@@ -1,7 +1,8 @@
 //! The command line. Without a command it opens the window.
 
 use std::{
-    io::{self, Write},
+    fs::File,
+    io::{self, BufWriter, Write},
     path::PathBuf,
     sync::{
         Arc,
@@ -15,13 +16,17 @@ use clap::{
     builder::styling::{Ansi256Color, Style, Styles},
 };
 use indicatif::{ProgressBar, ProgressStyle};
+use rmcp::schemars::{self, JsonSchema};
+use scope_meters::lissajous::{AXES, points_for};
+use serde::Serialize;
 
 use crate::{
     link::{Source, find},
     mcp,
+    meters::{Amplitudes, Level, Meters, Note, decibel},
     record::{Recorded, Taped, clipped, record, save, tape},
-    settings,
-    trace::{CHANNELS, COLUMNS, Input, Measured, RANGES, Setup, Trace, WIDTHS},
+    settings::{self, STATES, Setting},
+    trace::{CHANNELS, COLUMNS, Input, Measured, RANGES, SAMPLE_RATE, Setup, Trace, WIDTHS},
     tui,
 };
 
@@ -45,7 +50,8 @@ const STYLES: Styles = Styles::styled()
 /// Shows and records the three channels of a Labor Scope.
 ///
 /// Without a command this opens the window. The Scope only sends a new picture while its
-/// own scope screen is open.
+/// own scope screen is open, which the command "screen scope" does. Spectrum, voltmeter, tuner,
+/// lissajous and record work on every screen.
 #[derive(Debug, Parser)]
 #[command(name = "labor-scope", version, styles = STYLES)]
 struct Cli {
@@ -74,7 +80,7 @@ enum Command {
     },
     /// List the connected Scopes
     List,
-    /// Show the settings of the Scope
+    /// Show all settings of the Scope, its firmware and its saved states
     Settings {
         /// Print JSON, for scripts
         #[arg(long)]
@@ -87,11 +93,56 @@ enum Command {
         #[arg(required = true, value_name = "NAME=VALUE", value_parser = settings::parse)]
         changes: Vec<Change>,
     },
+    /// Show which screen the Scope has open, or open another one
+    Screen {
+        /// scope, lissajous, spectrum, voltmeter, tuner, state, settings or menu
+        #[arg(value_parser = screen)]
+        name: Option<Change>,
+    },
+    /// Save the settings of the measuring screens in one of the 8 states, or load them
+    #[command(subcommand)]
+    State(State),
     /// Measure the current picture
     Measure {
         /// Print JSON, for scripts
         #[arg(long)]
         json: bool,
+    },
+    /// Show the strongest frequencies of each channel
+    ///
+    /// A larger spectrum-block keeps frequencies apart that are close to each other. For the exact
+    /// pitch of one tone use tuner.
+    Spectrum {
+        /// Print JSON, for scripts, with all amplitudes
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the mean and RMS voltage of each channel, with the lowest and highest
+    Voltmeter {
+        /// How long to look for the lowest and highest. Ctrl+C stops earlier
+        #[arg(short, long, default_value = "1", value_parser = seconds)]
+        seconds: f64,
+        /// Print JSON, for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the note of each channel
+    ///
+    /// A wave must go below -1 V and above 0 V. If it does not, try: set coupling=ac
+    Tuner {
+        /// Print JSON, for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Save the points of the Lissajous figure as .csv, from old to new
+    ///
+    /// In volts at the inputs: first the channel that goes right, then the one that goes up. The
+    /// settings lissajous-axes and lissajous-time say which channels and how long.
+    Lissajous {
+        file: PathBuf,
+        /// Replace the file if it exists
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Save the current picture as .csv or .wav
     Save {
@@ -116,8 +167,27 @@ enum Command {
     Mcp,
 }
 
+#[derive(Debug, Subcommand)]
+enum State {
+    /// Show which states are filled
+    List,
+    /// Take the settings from a state
+    Load {
+        /// 1 to 8
+        number: u8,
+    },
+    /// Save the settings in a state
+    Save {
+        /// 1 to 8
+        number: u8,
+        /// Replace what is in it
+        #[arg(long)]
+        overwrite: bool,
+    },
+}
+
 /// One argument can change all three channels.
-type Change = Vec<(settings::Setting, i16)>;
+type Change = Vec<(Setting, i16)>;
 
 #[derive(Clone, Debug, Args)]
 #[command(next_help_heading = "Connection")]
@@ -206,6 +276,10 @@ pub fn width(text: &str) -> Result<usize, String> {
     fits.then_some(columns).ok_or_else(|| "the Scope has 128, 256 and 512".to_owned())
 }
 
+fn screen(name: &str) -> Result<Change, String> {
+    settings::parse(&format!("screen={name}"))
+}
+
 fn seconds(text: &str) -> Result<f64, String> {
     let seconds = text.parse::<f64>().map_err(|_| "not a number".to_owned())?;
     let fits = seconds > 0.0 && seconds <= 86_400.0;
@@ -238,31 +312,31 @@ pub fn run() -> io::Result<()> {
             Ok(())
         }
         Command::Settings { json } => {
-            let Some(settings) = connection.open()?.settings()? else {
-                return Err(io::Error::other(
-                    "This Scope has its original firmware, which does not send its settings.",
-                ));
-            };
+            let settings = connection.open()?.settings()?.ok_or_else(original)?;
             print_settings(&settings, json)
         }
-        Command::Set { changes } => {
-            let changes = changes.concat();
-            let settings = connection.open()?.change(&changes)?;
-            for (i, &(setting, wanted)) in changes.iter().enumerate() {
-                // As in `range=1V range2=2V`: only the last change of a setting counts.
-                if changes[i + 1..].iter().any(|(later, _)| *later == setting) {
-                    continue;
-                }
-                let (name, now) = (settings::name(setting), settings.get(setting));
-                let now_text = settings::text(setting, now);
-                writeln!(anstream::stdout(), "{FAINT}{name}={FAINT:#}{now_text}")?;
-                if now != wanted {
-                    let wanted = settings::text(setting, wanted);
-                    warning(&format!(
-                        "{name}: the Scope cannot do {wanted} now, so it took {now_text}."
-                    ));
-                }
-            }
+        Command::Set { changes } => set(&connection, &changes.concat()),
+        Command::Screen { name: Some(change) } => set(&connection, &change),
+        Command::Screen { name: None } => {
+            let now = complete(&mut connection.open()?)?.get(Setting::Screen);
+            writeln!(io::stdout(), "{}", settings::text(Setting::Screen, now))
+        }
+        Command::State(State::List) => {
+            let filled = filled(&complete(&mut connection.open()?)?);
+            let mut out = anstream::stdout().lock();
+            (1..=STATES).try_for_each(|number| {
+                let is = if filled.contains(&number) { "filled" } else { "empty" };
+                writeln!(out, "{FAINT}{number}{FAINT:#} {is}")
+            })
+        }
+        Command::State(State::Load { number }) => {
+            load_state(&mut connection.open()?, number)?;
+            eprintln!("Loaded state {number}");
+            Ok(())
+        }
+        Command::State(State::Save { number, overwrite }) => {
+            save_state(&mut connection.open()?, number, overwrite)?;
+            eprintln!("Saved state {number}");
             Ok(())
         }
         Command::Measure { json } => {
@@ -274,8 +348,65 @@ pub fn run() -> io::Result<()> {
                 let json = serde_json::json!({ "torn": trace.torn, "channels": channels });
                 writeln!(io::stdout(), "{json}")?;
             } else {
-                print_table(&channels)?;
+                print_measured(&channels)?;
                 warn(one(&trace, &setup));
+            }
+            Ok(())
+        }
+        Command::Spectrum { json } => {
+            let found = spectrum(&mut connection.open()?)?;
+            print_found(&found, json, &["Strongest", "Second", "Third", "Fourth"], 17, |tones| {
+                let tone = |i| tones.strongest.get(i);
+                let text = |Tone { hertz, volts, .. }: &Tone| format!("{hertz:.1} Hz {volts:.2} V");
+                (0..4).map(|i| tone(i).map_or("-".into(), text)).collect()
+            })
+        }
+        Command::Voltmeter { seconds, json } => {
+            let interrupted = interrupted();
+            let stop = || interrupted.load(Ordering::Relaxed);
+            let found = voltmeter(&mut connection.open()?, seconds, stop)?;
+            let header = ["Mean", "Lowest", "Highest", "RMS", "Lowest", "Highest"];
+            print_found(&found, json, &header, 10, |Levels { mean, rms }| {
+                let values = [mean, rms].into_iter().flat_map(|l| [l.now, l.min, l.max]);
+                values.map(|v| volts(Some(v), false, 3)).collect()
+            })
+        }
+        Command::Tuner { json } => {
+            let found = tuner(&mut connection.open()?)?;
+            print_found(&found, json, &["Note", "Cents", "Frequency"], 11, |note| match note {
+                Some(Note { hertz, name, cents }) => {
+                    vec![name.clone(), format!("{cents:+}"), format!("{hertz:.2} Hz")]
+                }
+                None => vec!["-".into(); 3],
+            })?;
+            if !json && found.channels.iter().all(Option::is_none) {
+                warning(
+                    "No note. A wave must go below -1 V and above 0 V. If it does not, try: \
+                     labor-scope set coupling=ac",
+                );
+            }
+            Ok(())
+        }
+        Command::Lissajous { file, overwrite } => {
+            let Figure { right, up, seconds, points, missing } =
+                lissajous(&mut connection.open()?)?;
+            let mut options = File::options();
+            options.write(true).create_new(!overwrite).create(overwrite).truncate(overwrite);
+            let out = options.open(&file).map_err(|e| {
+                let why = match e.kind() {
+                    io::ErrorKind::AlreadyExists => "it already exists".into(),
+                    _ => e.to_string(),
+                };
+                io::Error::new(e.kind(), format!("Cannot write {}: {why}.", file.display()))
+            })?;
+            let mut out = BufWriter::new(out);
+            writeln!(out, "right_ch{right}_v,up_ch{up}_v")?;
+            points.iter().try_for_each(|[right, up]| writeln!(out, "{right},{up}"))?;
+            out.flush()?;
+            let count = points.len();
+            eprintln!("Saved {count} points of {seconds:.3} seconds to {}", file.display());
+            if missing {
+                warning(MISSING);
             }
             Ok(())
         }
@@ -326,6 +457,236 @@ pub fn run() -> io::Result<()> {
     }
 }
 
+fn set(connection: &Connection, changes: &[(Setting, i16)]) -> io::Result<()> {
+    let settings = connection.open()?.change(changes)?;
+    for (i, &(setting, wanted)) in changes.iter().enumerate() {
+        // As in `range=1V range2=2V`: only the last change of a setting counts.
+        if changes[i + 1..].iter().any(|(later, _)| *later == setting) {
+            continue;
+        }
+        let (name, now) = (settings::name(setting), settings.get(setting));
+        let now_text = settings::text(setting, now);
+        writeln!(anstream::stdout(), "{FAINT}{name}={FAINT:#}{now_text}")?;
+        if now != wanted {
+            let wanted = settings::text(setting, wanted);
+            warning(&format!("{name}: the Scope cannot do {wanted} now, so it took {now_text}."));
+        }
+    }
+    Ok(())
+}
+
+fn original() -> io::Error {
+    let why = "This Scope has its original firmware, which does not send its settings. Version 5 \
+               does.";
+    io::Error::new(io::ErrorKind::Unsupported, why)
+}
+
+/// The settings of a Scope that has those of all screens.
+fn complete(source: &mut Source) -> io::Result<settings::Settings> {
+    only_complete(source.settings()?)
+}
+
+fn only_complete(settings: Option<settings::Settings>) -> io::Result<settings::Settings> {
+    let settings = settings.ok_or_else(original)?;
+    settings.is_complete().then_some(settings).ok_or_else(|| {
+        let why = "The firmware of this Scope is an older version 5, which the computer can only ask \
+                   about its scope screen. Install the newest one.";
+        io::Error::new(io::ErrorKind::Unsupported, why)
+    })
+}
+
+/// The numbers of the states that hold something, from 1.
+pub fn filled(settings: &settings::Settings) -> Vec<u8> {
+    (1..=STATES).filter(|number| settings.device.states >> (number - 1) & 1 == 1).collect()
+}
+
+/// From the number of a state to its place.
+fn slot(number: u8) -> io::Result<u8> {
+    let slot = number.checked_sub(1).filter(|slot| *slot < STATES);
+    slot.ok_or_else(|| {
+        let why = format!("The Scope has states 1 to {STATES}.");
+        io::Error::new(io::ErrorKind::InvalidInput, why)
+    })
+}
+
+pub fn load_state(source: &mut Source, number: u8) -> io::Result<settings::Settings> {
+    source.load_state(slot(number)?)
+}
+
+/// Does not replace a filled state unless `overwrite` is set.
+pub fn save_state(
+    source: &mut Source,
+    number: u8,
+    overwrite: bool,
+) -> io::Result<settings::Settings> {
+    let slot = slot(number)?;
+    if !overwrite && filled(&complete(source)?).contains(&number) {
+        let why = format!("State {number} is filled already. Choose another one, or overwrite it.");
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, why));
+    }
+    source.save_state(slot)
+}
+
+/// What [`Meters`] found in the channels.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Found<T> {
+    /// One for each of the three channels.
+    pub channels: Vec<T>,
+    /// Some samples did not come through, so this can be less precise.
+    missing: bool,
+}
+
+const MISSING: &str = "Some samples did not come through, so this can be less precise.";
+
+/// One of the frequencies in a channel.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Tone {
+    hertz: f64,
+    /// Height of its wave, from the middle to the top.
+    volts: f64,
+    /// The same as the Scope shows it: 0 dB is 1 V.
+    decibel: f64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Tones {
+    /// At most 8, the strongest first. Empty if there is only noise.
+    strongest: Vec<Tone>,
+    /// From one of the amplitudes to the next.
+    hertz_per_step: f64,
+    /// Volts of every frequency, from 0 Hz on.
+    // Thousands of numbers: the MCP server leaves them out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(skip)]
+    pub amplitudes: Vec<f64>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Levels {
+    /// In volts: now, and the lowest and highest in this time.
+    mean: Level,
+    rms: Level,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct Figure {
+    /// The channel that goes right, 1 to 3.
+    right: usize,
+    /// The channel that goes up, 1 to 3.
+    up: usize,
+    /// How long it took to draw.
+    seconds: f64,
+    /// Right and up in volts at the inputs, from old to new.
+    pub points: Vec<[f64; 2]>,
+    /// Some samples did not come through, so the figure can have a jump.
+    missing: bool,
+}
+
+/// To a tenth of a millivolt.
+fn short(volts: f32) -> f64 {
+    (volts as f64 * 10_000.0).round() / 10_000.0 + 0.0
+}
+
+/// Watches the samples until `enough` says so, which gets how many there are. Also says whether
+/// some were missing.
+fn watch(
+    source: &mut Source,
+    settings: &settings::Settings,
+    mut enough: impl FnMut(&Meters, u64) -> bool,
+) -> io::Result<(Meters, bool)> {
+    let (mut meters, mut seen, mut missing) = (Meters::new(settings), 0, false);
+    source.start_watching()?;
+    let mut work = || {
+        while !enough(&meters, seen) {
+            let batch = source.samples()?;
+            meters.add(&batch.frames);
+            seen += batch.frames.len() as u64;
+            missing |= batch.lost > 0 || batch.gap;
+        }
+        Ok(())
+    };
+    let result: io::Result<()> = work();
+    source.stop_recording().ok();
+    result.map(|()| (meters, missing))
+}
+
+fn found<T>((meters, missing): (Meters, bool), of: impl Fn(&Meters, usize) -> T) -> Found<T> {
+    Found { channels: (0..CHANNELS).map(|ch| of(&meters, ch)).collect(), missing }
+}
+
+/// The spectrum of this moment, also if that of the Scope is stopped.
+pub fn spectrum(source: &mut Source) -> io::Result<Found<Tones>> {
+    let mut settings = complete(source)?;
+    settings.set(Setting::SpectrumRun, 1);
+    let watched = watch(source, &settings, |meters, _| meters.ready())?;
+    Ok(found(watched, |meters, ch| {
+        let all = meters.amplitudes(ch);
+        Tones {
+            strongest: strongest(all),
+            hertz_per_step: all.hertz,
+            amplitudes: all.volts.iter().copied().map(short).collect(),
+        }
+    }))
+}
+
+/// The tops that are higher than both sides of them, as [`Amplitudes::peak`] finds the highest.
+fn strongest(all: &Amplitudes) -> Vec<Tone> {
+    let at = |i: usize| all.volts.get(i).copied().unwrap_or(0.0);
+    let higher = |&i: &usize| (i == 2 || at(i) > at(i - 1)) && at(i) >= at(i + 1);
+    let mut tops: Vec<_> = (2..all.volts.len()).filter(higher).collect();
+    tops.sort_by(|a, b| at(*b).total_cmp(&at(*a)));
+    let tone = |top: usize| {
+        let near = |i: usize| if i.abs_diff(top) < 2 { at(i) } else { 0.0 };
+        let alone = Amplitudes { volts: (0..all.volts.len()).map(near).collect(), ..*all };
+        let (hertz, volts) = alone.peak()?;
+        Some(Tone { hertz, volts: short(volts), decibel: short(decibel(volts)) })
+    };
+    tops.into_iter().take(8).map_while(tone).collect()
+}
+
+/// For so many seconds, or until `stop` says so. The Scope's voltmeter needs 0.1 for one reading.
+pub fn voltmeter(
+    source: &mut Source,
+    seconds: f64,
+    stop: impl Fn() -> bool,
+) -> io::Result<Found<Levels>> {
+    let settings = complete(source)?;
+    let watched = watch(source, &settings, |_, seen| {
+        let now = seen as f64 / SAMPLE_RATE;
+        now >= 0.1 && (now >= seconds || stop())
+    })?;
+    Ok(found(watched, |meters, ch| Levels { mean: meters.mean(ch), rms: meters.rms(ch) }))
+}
+
+pub fn tuner(source: &mut Source) -> io::Result<Found<Option<Note>>> {
+    let settings = complete(source)?;
+    let watched = watch(source, &settings, |meters, seen| {
+        let now = seen as f64 / SAMPLE_RATE;
+        // The frequency is an average that starts at 0, and a low one needs longer.
+        let steady = |ch| meters.note(ch).is_none_or(|note| now * note.hertz >= 16.0);
+        now >= 1.0 && (now >= 10.0 || (0..CHANNELS).all(steady))
+    })?;
+    Ok(found(watched, Meters::note))
+}
+
+/// The figure of this moment, also if that of the Scope is stopped. Range and offset only matter for
+/// how large the Scope draws it, so here they stay at 5 V and 0, which gives the volts themselves.
+pub fn lissajous(source: &mut Source) -> io::Result<Figure> {
+    let mut settings = complete(source)?;
+    settings.set(Setting::LissajousRun, 1);
+    for ch in 0..CHANNELS as u8 {
+        settings.set(Setting::LissajousRange(ch), 0);
+        settings.set(Setting::LissajousOffset(ch), 0);
+    }
+    let (count, span) = points_for(settings.get(Setting::LissajousTime));
+    let samples = count as u64 * (span as u64 + 1);
+    let (meters, missing) = watch(source, &settings, |_, seen| seen >= samples)?;
+    let axes = AXES[settings.get(Setting::LissajousAxes).clamp(0, 2) as usize];
+    let [right, up] = axes.map(|ch| ch as usize + 1);
+    let points = meters.lissajous().map(|point| point.map(short)).collect();
+    Ok(Figure { right, up, seconds: samples as f64 / SAMPLE_RATE, points, missing })
+}
+
 /// What a recording does not have, in words.
 pub fn missing(Taped { lost, gaps, .. }: Taped) -> Vec<String> {
     let mut missing = Vec::new();
@@ -361,9 +722,40 @@ fn print_settings(settings: &settings::Settings, json: bool) -> io::Result<()> {
     if json {
         return writeln!(io::stdout(), "{}", serde_json::json!(settings::map(settings)));
     }
-    let mut out = anstream::stdout().lock();
-    settings::all(settings)
-        .try_for_each(|(name, value)| writeln!(out, "{FAINT}{name:<10}{FAINT:#} {value}"))
+    let line = |name: &str, value: &str| {
+        writeln!(anstream::stdout(), "  {FAINT}{name:<18}{FAINT:#} {value}")
+    };
+    let values = settings::map(settings);
+    for (title, names) in settings::HELP {
+        let names = names.split(", ").filter_map(|name| name.split('=').next());
+        let all = names.flat_map(|name| match name.strip_suffix('1') {
+            Some(name) => (1..=CHANNELS).map(|ch| format!("{name}{ch}")).collect(),
+            None => vec![name.to_owned()],
+        });
+        let known: Vec<_> = all.filter_map(|name| values.get_key_value(&name)).collect();
+        // An older version 5 only has those of its scope screen.
+        if !known.is_empty() {
+            writeln!(io::stdout(), "{title}")?;
+            known.into_iter().try_for_each(|(name, value)| line(name, value))?;
+            writeln!(io::stdout())?;
+        }
+    }
+    writeln!(io::stdout(), "This Scope")?;
+    line("firmware", &firmware(settings))?;
+    if settings.device.board > 0 {
+        line("hardware", &settings.device.board.to_string())?;
+    }
+    if settings.is_complete() {
+        let filled: Vec<_> = filled(settings).iter().map(u8::to_string).collect();
+        let filled = filled.join(", ");
+        line("filled states", if filled.is_empty() { "none" } else { &filled })?;
+    }
+    Ok(())
+}
+
+pub fn firmware(settings: &settings::Settings) -> String {
+    let [major, minor] = settings.device.version;
+    if major == 0 { "an older version 5".into() } else { format!("{major}.{minor}") }
 }
 
 fn one(trace: &Trace, setup: &Setup) -> Recorded {
@@ -418,23 +810,48 @@ pub fn volts(value: Option<f32>, clipped: bool, digits: usize) -> String {
     }
 }
 
-fn print_table(channels: &[Measured]) -> io::Result<()> {
+/// One line per channel, with a width for each column.
+fn print_table(
+    columns: &[(&str, usize)],
+    rows: impl Iterator<Item = Vec<String>>,
+) -> io::Result<()> {
+    let line = |cells: &[String]| -> String {
+        cells.iter().zip(columns).map(|(cell, (_, width))| format!(" {cell:>width$}")).collect()
+    };
+    let titles: Vec<_> = columns.iter().map(|(title, _)| (*title).to_owned()).collect();
     let mut out = anstream::stdout().lock();
-    writeln!(
-        out,
-        "{FAINT}{:>7} {:>9} {:>9} {:>9} {:>9} {:>9} {:>11}{FAINT:#}",
-        "Channel", "Min", "Max", "Mean", "P-P", "RMS", "Frequency"
-    )?;
-    for ((i, m), color) in channels.iter().enumerate().zip(COLORS) {
-        let [min, max, mean, peak, rms] =
-            [Some(m.min), Some(m.max), m.mean, Some(m.peak_to_peak), m.rms]
-                .map(|v| volts(v, m.clipped, 3));
-        let frequency = hertz(m.frequency);
-        writeln!(
-            out,
-            "{color}{:>7} {min:>9} {max:>9} {mean:>9} {peak:>9} {rms:>9} {frequency:>11}{color:#}",
-            i + 1
-        )?;
+    writeln!(out, "{FAINT}{:>7}{}{FAINT:#}", "Channel", line(&titles))?;
+    for ((i, row), color) in rows.enumerate().zip(COLORS) {
+        writeln!(out, "{color}{:>7}{}{color:#}", i + 1, line(&row))?;
+    }
+    Ok(())
+}
+
+fn print_measured(channels: &[Measured]) -> io::Result<()> {
+    let columns = [("Min", 9), ("Max", 9), ("Mean", 9), ("P-P", 9), ("RMS", 9), ("Frequency", 11)];
+    let row = |m: &Measured| {
+        let values = [Some(m.min), Some(m.max), m.mean, Some(m.peak_to_peak), m.rms];
+        let volts = values.into_iter().map(|v| volts(v, m.clipped, 3));
+        volts.chain([hertz(m.frequency)]).collect()
+    };
+    print_table(&columns, channels.iter().map(row))
+}
+
+/// As JSON, or as a table with columns of one width.
+fn print_found<T: Serialize>(
+    found: &Found<T>,
+    json: bool,
+    titles: &[&str],
+    width: usize,
+    row: impl Fn(&T) -> Vec<String>,
+) -> io::Result<()> {
+    if json {
+        return writeln!(io::stdout(), "{}", serde_json::to_string(found)?);
+    }
+    let columns: Vec<_> = titles.iter().map(|title| (*title, width)).collect();
+    print_table(&columns, found.channels.iter().map(row))?;
+    if found.missing {
+        warning(MISSING);
     }
     Ok(())
 }
@@ -488,5 +905,73 @@ mod tests {
         assert_eq!(volts(Some(-0.0004), false, 3), "0.000 V");
         assert_eq!(volts(Some(-1.25), false, 2), "-1.25 V");
         assert_eq!((volts(None, false, 2), volts(Some(6.5), true, 2)), ("-".into(), "OVER".into()));
+    }
+
+    /// The demo has 5 V of 440 Hz, a sawtooth from -4 to 4 V and 1 to 3 V. What stands still on the
+    /// Scope, or is scaled there, does not matter here.
+    #[test]
+    fn measures_by_itself() {
+        let mut source = Source::demo();
+        let changes = [
+            "spectrum-run=stopped",
+            "spectrum-scale=log",
+            "spectrum-block=4096",
+            "lissajous-run=stopped",
+            "lissajous-axes=2+3",
+            "lissajous-time=500",
+            "lissajous-range=100mV",
+            "lissajous-offset=3",
+        ];
+        let changes = changes.map(|change| settings::parse(change).unwrap()).concat();
+        source.change(&changes).unwrap();
+
+        let found = spectrum(&mut source).unwrap();
+        let [sine, saw, slow] = &found.channels[..] else { panic!("{found:?}") };
+        assert!((sine.strongest[0].hertz - 440.0).abs() < 2.0, "{:?}", sine.strongest);
+        assert!((3.5..5.2).contains(&sine.strongest[0].volts), "{:?}", sine.strongest);
+        let tones: Vec<_> = saw.strongest.iter().map(|tone| tone.hertz).collect();
+        assert!((tones[0] - 220.0).abs() < 2.0 && (tones[2] - 660.0).abs() < 2.0, "{tones:?}");
+        assert!(slow.strongest.iter().all(|tone| tone.hertz < 50.0), "{:?}", slow.strongest);
+
+        let figure = lissajous(&mut source).unwrap();
+        assert_eq!((figure.right, figure.up, figure.missing), (2, 3, false));
+        assert!((figure.seconds - 0.5).abs() < 0.01, "{}", figure.seconds);
+        let span = |axis: usize| {
+            let values = figure.points.iter().map(|point| point[axis]);
+            values.fold((f64::MAX, f64::MIN), |(low, high), v| (low.min(v), high.max(v)))
+        };
+        let ((left, right), (low, high)) = (span(0), span(1));
+        assert!((left + 4.0).abs() < 0.1 && (right - 4.0).abs() < 0.1, "{left} {right}");
+        assert!(low > 0.9 && high < 3.1, "{low} {high}");
+    }
+
+    #[test]
+    fn states() {
+        let mut source = Source::demo();
+        assert!(load_state(&mut source, 3).unwrap_err().to_string().contains("State 3"));
+        assert_eq!(filled(&save_state(&mut source, 3, false).unwrap()), [3]);
+        source.change(&settings::parse("time=5").unwrap()).unwrap();
+        let again = save_state(&mut source, 3, false).unwrap_err();
+        assert!(again.to_string().contains("filled already"), "{again}");
+        assert_eq!(
+            load_state(&mut source, 3).unwrap().get(Setting::Time),
+            1,
+            "it was not replaced"
+        );
+        source.change(&settings::parse("time=5").unwrap()).unwrap();
+        save_state(&mut source, 3, true).unwrap();
+        assert_eq!(load_state(&mut source, 3).unwrap().get(Setting::Time), 5);
+        for number in [0, 9] {
+            assert!(save_state(&mut source, number, true).is_err(), "{number}");
+        }
+    }
+
+    #[test]
+    fn other_firmware() {
+        let why = |settings| only_complete(settings).unwrap_err().to_string();
+        assert!(why(None).contains("original firmware"));
+        let mut older = Source::demo().settings().unwrap().unwrap();
+        older.set(Setting::Screen, 0);
+        assert!(why(Some(older)).contains("older version 5"));
     }
 }

@@ -1,5 +1,5 @@
-//! The MCP server: lets an AI program measure and record. It opens the Scope for each call
-//! only, so that other programs can use it in between.
+//! The MCP server: lets an AI program measure, record and change settings, and gives it the guide.
+//! It opens the Scope for each call only, so that other programs can use it in between.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -9,8 +9,14 @@ use std::{
 };
 
 use rmcp::{
-    Json, RoleServer, ServiceExt,
+    ErrorData, Json, RoleServer, ServiceExt,
     handler::server::wrapper::Parameters,
+    model::{
+        Implementation, ListResourceTemplatesResult, ListResourcesResult, PaginatedRequestParams,
+        PromptMessage, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+        Resource, ResourceContents, ResourceTemplate, Role, ServerCapabilities, ServerConfig,
+    },
+    prompt, prompt_handler, prompt_router,
     schemars::{self, JsonSchema},
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -19,13 +25,16 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cli::{Connection, offset, per_channel, range, width},
+    cli::{self, Connection, offset, per_channel, range, width},
+    guide,
     link::{Source, find},
+    meters::Note,
     record, settings,
     trace::{CHANNELS, Measured, Setup},
 };
 
 const LONGEST: f64 = 3600.0;
+const GUIDE: &str = "labor-scope://guide";
 
 struct Server {
     connection: Connection,
@@ -146,13 +155,79 @@ struct Reading {
 struct Current {
     /// Name and value of each setting. A number behind a name is the channel.
     settings: BTreeMap<String, String>,
+    /// The numbers of the states that hold something, of 1 to 8.
+    filled_states: Vec<u8>,
+    /// Version of the firmware.
+    firmware: String,
+    /// Version of the hardware. 0 if the Scope does not say it.
+    hardware: u8,
+}
+
+impl Current {
+    fn of(settings: settings::Settings) -> Json<Self> {
+        Json(Self {
+            settings: settings::map(&settings),
+            filled_states: cli::filled(&settings),
+            firmware: cli::firmware(&settings),
+            hardware: settings.device.board,
+        })
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
 struct Changes {
-    /// Names and new values, such as {"time": 5, "range2": "500mV"}. The instructions of this server
-    /// name them all.
+    /// Names and new values, such as {"time": 5, "range2": "500mV", "screen": "tuner"}. The
+    /// instructions of this server name them all, and so does the error for an unknown name.
     settings: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Load {
+    /// 1 to 8.
+    number: u8,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Save {
+    /// 1 to 8.
+    number: u8,
+    /// Replace what is in this state. Ask the user first: it cannot be undone.
+    #[serde(default)]
+    overwrite: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Watching {
+    /// How long to look for the lowest and highest, at most 3600 seconds.
+    #[serde(default = "one")]
+    seconds: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Drawing {
+    /// Give at most this many points, 2 to 2000.
+    #[serde(default = "some_points")]
+    points: usize,
+}
+
+fn some_points() -> usize {
+    200
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Chapter {
+    /// Key of a topic. Leave it out for the overview and the list of topics.
+    topic: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Wish {
+    /// What the user wants to do, such as: build a filter, or find out why there is no sound.
+    goal: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -180,6 +255,36 @@ struct Saved {
     clipped: usize,
 }
 
+fn check_seconds(seconds: f64) -> Result<(), String> {
+    let right = seconds > 0.0 && seconds <= LONGEST;
+    right.then_some(()).ok_or_else(|| format!("seconds: more than 0 and at most {LONGEST}"))
+}
+
+/// What every client gets at the start. Some cut it off after about 2000 characters, so the list of
+/// settings, which change_settings gives too, comes last.
+fn instructions() -> String {
+    format!(
+        "Measures and records the three channels of a Labor Scope, an oscilloscope for ±10 V \
+         synthesizer signals on the Erica Synths x Moritz Klein EDU DIY Labor, and changes \
+         everything in its menu but the calibration and the factory reset.\n\n\
+         Before you help someone with a circuit, with wiring or with the board of the Labor, read \
+         the guide with the tool guide: what you know from elsewhere can be wrong for this board. \
+         Its topics: {}.\n\n\
+         The Scope only makes new pictures for measure and save_picture while its own scope screen \
+         is open and runs: open it with screen=scope. record, spectrum, voltmeter, tuner and \
+         lissajous work on every screen and measure by themselves, so they do not change what the \
+         Scope shows. Channel 3 is the audio output of the Labor. The states keep the settings of \
+         the measuring screens: save one before you change much, if the user wants them back.\n\n\
+         With the original firmware only measure, save_picture, record and list_scopes work. Then \
+         ask the user for Range, Offset, Time and Scope Width if they changed them, or the volts \
+         and hertz are wrong. If such a Scope is stopped, they are the ones from when it \
+         stopped.\n\n\
+         The settings for change_settings. {}.",
+        guide::keys(),
+        settings::help()
+    )
+}
+
 /// Runs `work` with the Scope on a thread of its own, because reading blocks.
 async fn with_scope<T: Send + 'static>(
     connection: &Connection,
@@ -200,18 +305,18 @@ impl Server {
         find().map(|ports| Json(Ports { ports })).map_err(|e| e.to_string())
     }
 
-    /// Gives the settings of the Scope's own scope screen.
+    /// Gives all settings of the Scope, which of its 8 states are filled, and its versions.
     #[tool(annotations(read_only_hint = true))]
     async fn get_settings(&self) -> Result<Json<Current>, String> {
         let settings = with_scope(&self.connection, Source::settings).await?;
         let settings = settings.ok_or(
             "This Scope has its original firmware, which does not send its settings. Ask the user.",
         )?;
-        Ok(Json(Current { settings: settings::map(&settings) }))
+        Ok(Current::of(settings))
     }
 
-    /// Changes settings of the Scope's own scope screen, and gives all as they are then. The Scope
-    /// takes the nearest value that it has.
+    /// Changes settings of any screen of the Scope, also which screen it shows, and gives all as
+    /// they are then. The Scope shows them at once. It takes the nearest value that it has.
     #[tool]
     async fn change_settings(
         &self,
@@ -223,7 +328,88 @@ impl Server {
         };
         let changes = settings.into_iter().map(change).collect::<Result<Vec<_>, _>>()?.concat();
         let settings = with_scope(&self.connection, move |source| source.change(&changes)).await?;
-        Ok(Json(Current { settings: settings::map(&settings) }))
+        Ok(Current::of(settings))
+    }
+
+    /// Takes the settings of the measuring screens from one of the 8 states, and gives all as they
+    /// are then.
+    #[tool]
+    async fn load_state(
+        &self,
+        Parameters(Load { number }): Parameters<Load>,
+    ) -> Result<Json<Current>, String> {
+        let load = move |source: &mut Source| cli::load_state(source, number);
+        with_scope(&self.connection, load).await.map(Current::of)
+    }
+
+    /// Saves the settings of the measuring screens in one of the 8 states. They stay there when the
+    /// Scope is off. Refuses a filled one unless `overwrite` is true.
+    #[tool]
+    async fn save_state(
+        &self,
+        Parameters(Save { number, overwrite }): Parameters<Save>,
+    ) -> Result<Json<Current>, String> {
+        let save = move |source: &mut Source| cli::save_state(source, number, overwrite);
+        with_scope(&self.connection, save).await.map(Current::of)
+    }
+
+    /// Gives the strongest frequencies of each channel, at most 8. A larger spectrum-block keeps
+    /// frequencies apart that are close to each other. For the exact pitch of one tone use tuner.
+    #[tool(annotations(read_only_hint = true))]
+    async fn spectrum(&self) -> Result<Json<cli::Found<cli::Tones>>, String> {
+        let mut found = with_scope(&self.connection, cli::spectrum).await?;
+        found.channels.iter_mut().for_each(|channel| channel.amplitudes.clear());
+        Ok(Json(found))
+    }
+
+    /// Gives the mean and RMS voltage of each channel, with the lowest and highest of both while it
+    /// looked. These are readings of a tenth of a second: for the lowest and highest voltage of a
+    /// wave itself use measure.
+    #[tool(annotations(read_only_hint = true))]
+    async fn voltmeter(
+        &self,
+        Parameters(Watching { seconds }): Parameters<Watching>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<Json<cli::Found<cli::Levels>>, String> {
+        check_seconds(seconds)?;
+        let stop = move || context.ct.is_cancelled();
+        with_scope(&self.connection, move |source| cli::voltmeter(source, seconds, stop))
+            .await
+            .map(Json)
+    }
+
+    /// Gives the note of each channel, how many cents it is off, and its frequency. A wave must go
+    /// below -1 V and above 0 V, or there is null: then coupling=ac can help.
+    #[tool(annotations(read_only_hint = true))]
+    async fn tuner(&self) -> Result<Json<cli::Found<Option<Note>>>, String> {
+        with_scope(&self.connection, cli::tuner).await.map(Json)
+    }
+
+    /// Gives points of the Lissajous figure, one channel against another, in volts at the inputs. The
+    /// settings lissajous-axes and lissajous-time say which channels and how long. The Scope draws
+    /// up to 12000 points: this gives only some of them, evenly spread.
+    #[tool(annotations(read_only_hint = true))]
+    async fn lissajous(
+        &self,
+        Parameters(Drawing { points }): Parameters<Drawing>,
+    ) -> Result<Json<cli::Figure>, String> {
+        if !(2..=2000).contains(&points) {
+            return Err("points: 2 to 2000".into());
+        }
+        let mut figure = with_scope(&self.connection, cli::lissajous).await?;
+        let step = figure.points.len().div_ceil(points);
+        figure.points = figure.points.into_iter().step_by(step).collect();
+        Ok(Json(figure))
+    }
+
+    /// The guide to the Labor and its Scope: the board, its parts and wiring, and how to help
+    /// someone with them. Read it before you answer questions about a circuit or the board.
+    #[tool(annotations(read_only_hint = true))]
+    async fn guide(
+        &self,
+        Parameters(Chapter { topic }): Parameters<Chapter>,
+    ) -> Result<String, String> {
+        guide::read(topic.as_deref())
     }
 
     /// Reads the picture on the Scope's screen: per channel the lowest, highest and mean
@@ -276,9 +462,7 @@ impl Server {
         Parameters(Recording { seconds, file }): Parameters<Recording>,
         context: RequestContext<RoleServer>,
     ) -> Result<Json<Recorded>, String> {
-        if !(seconds > 0.0 && seconds <= LONGEST) {
-            return Err(format!("seconds: more than 0 and at most {LONGEST}"));
-        }
+        check_seconds(seconds)?;
         let File { path, overwrite, settings } = file;
         let (path, setup) = (full(path)?, settings.setup(self.setup)?);
         let length = Duration::from_secs_f64(seconds);
@@ -300,22 +484,78 @@ impl Server {
     }
 }
 
-#[tool_handler(
-    name = "labor-scope",
-    instructions = "Measures and records the three channels of a Labor Scope, an oscilloscope \
-        for ±10 V synthesizer signals, and changes its settings. The Scope only makes new pictures \
-        while its own scope screen is open and it runs. A recording works on every screen. The \
-        settings: run=running|stopped, time=1..2000 (ms per grid line), width=128|256|512 \
-        (columns), channel=1|2|3, show=one|1+2|1+3|2+3, mode=auto|normal|single, \
-        edge=rising|falling|both, level=-20..20 (V), source=1|2|3 (of the trigger), \
-        position=0..512 (columns before the trigger), scroll=-256..256 (columns), \
-        grid=off|cross|dots|on, measure=vmin|vmax|vavg|vpp|vrms, and per channel, as in range2, or \
-        without a number for all three: range=5V|4V|3V|2V|1V|500mV|200mV|100mV, \
-        offset=-20..20 (V), coupling=dc|ac. With the original firmware get_settings fails: then \
-        ask the user for Range, Offset, Time and Scope Width if they changed them, or the volts and \
-        hertz are wrong. If such a Scope is stopped, they are the ones from when it stopped."
-)]
-impl rmcp::ServerHandler for Server {}
+#[prompt_router]
+impl Server {
+    /// Helps you to build, connect or measure something on the Labor.
+    #[prompt(name = "help-me-with-the-labor", title = "Help me with the Labor")]
+    async fn help(&self, Parameters(Wish { goal }): Parameters<Wish>) -> Vec<PromptMessage> {
+        let goal = goal.unwrap_or_else(|| "Ask me first what I want to do.".into());
+        let text = format!(
+            "Help me with my Erica Synths x Moritz Klein EDU DIY Labor and its Scope. {goal}\n\n\
+             First read the topics of this guide that fit, with the tool guide. Then guide me step \
+             by step in plain words, and check with the Scope whether each step works.\n\n{}",
+            guide::contents()
+        );
+        vec![PromptMessage::new_text(Role::User, text)]
+    }
+}
+
+#[tool_handler]
+#[prompt_handler]
+impl rmcp::ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        let can = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_prompts()
+            .enable_resources()
+            .build();
+        ServerConfig::new(can)
+            .with_server_info(Implementation::new("labor-scope", env!("CARGO_PKG_VERSION")))
+            .with_instructions(instructions())
+    }
+
+    async fn list_resources(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, ErrorData> {
+        let overview = ("guide".to_owned(), "Guide to the Labor and its Scope", GUIDE.to_owned());
+        let topics = guide::topics()
+            .map(|topic| (topic.key.to_owned(), topic.title, format!("{GUIDE}/{}", topic.key)));
+        let resource = |(name, title, uri): (String, &str, String)| {
+            Resource::new(uri, name).with_title(title).with_mime_type("text/markdown")
+        };
+        let all = std::iter::once(overview).chain(topics).map(resource).collect();
+        Ok(ListResourcesResult::with_all_items(all))
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, ErrorData> {
+        let topic = ResourceTemplate::new(format!("{GUIDE}/{{topic}}"), "guide-topic")
+            .with_title("One topic of the guide")
+            .with_mime_type("text/markdown");
+        Ok(ListResourceTemplatesResult::with_all_items(vec![topic]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let uri = request.uri;
+        let text = match uri.strip_prefix(GUIDE) {
+            Some("") => guide::read(None),
+            Some(topic) if topic.starts_with('/') => guide::read(Some(&topic[1..])),
+            _ => Err(format!("{uri}: unknown. There is only {GUIDE}")),
+        };
+        let text = text.map_err(|e| ErrorData::resource_not_found(e, None))?;
+        let contents = ResourceContents::text(text, uri).with_mime_type("text/markdown");
+        Ok(ReadResourceResult::new(vec![contents]).into())
+    }
+}
 
 /// Serves until the client closes standard input.
 pub fn serve(connection: Connection, setup: Setup) -> io::Result<()> {

@@ -26,6 +26,8 @@ cache-keys = [
     { file = "labor_scope.pyi" },
     { file = "src/**/*.rs" },
     { file = "../labor-scope/src/*.rs" },
+    { file = "../labor-scope/src/*.md" },
+    { file = "../scope-meters/src/*.rs" },
     { file = "../scope-protocol/src/*.rs" },
 ]
 
