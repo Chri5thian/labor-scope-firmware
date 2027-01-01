@@ -1,5 +1,6 @@
 # Tests and builds the programs for the computer on every push. A tag such as v2.0 also makes a draft of
-# a release with them, which only becomes public when it is published by hand.
+# a release with them, which only becomes public when it is published by hand. From then on install.sh and
+# install.ps1 find it.
 #
 # The firmware itself cannot be built or tested here: that needs the fonts and pictures of Erica Synths, and
 # recordings of the original firmware, which are not in this repository.
@@ -26,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Scripts
+        run: shellcheck install.sh packaging/*.sh
       - name: Format
         run: |
           for crate in scope-protocol scope-meters scope-core scope-firmware labor-scope labor-scope-python usb-test; do
@@ -113,10 +116,69 @@ jobs:
           else
             tar -czf labor-scope-${{ matrix.name }}.tar.gz -C dist .
           fi
+      - name: Installer
+        working-directory: packaging
+        env:
+          # Otherwise Git's shell takes the options of a Windows program for paths.
+          MSYS_NO_PATHCONV: 1
+        run: |
+          files=../rust/labor-scope/dist
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' ../rust/labor-scope/Cargo.toml | head -1)
+          case "$RUNNER_OS" in
+            Windows) "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$version" "/DFiles=$files" windows.iss ;;
+            Linux) sh linux.sh "$files" "$version" "$(dpkg --print-architecture)" labor-scope-${{ matrix.name }}.deb ;;
+            macOS) sh macos.sh "$files" "$version" labor-scope-macos.dmg ;;
+          esac
+          mv labor-scope-* ../rust/labor-scope/
+      - name: Install it as the README says
+        run: |
+          mkdir -p web && cp labor-scope-* web/
+          (cd web && { command -v sha256sum > /dev/null && sha256sum labor-scope-* || shasum -a 256 labor-scope-*; } > ../SHA256SUMS && mv ../SHA256SUMS .)
+          if [ "$RUNNER_OS" != Windows ]; then
+            LABOR_SCOPE_FROM="file://$PWD/web" LABOR_SCOPE_DIR="$PWD/installed" sh ../../install.sh
+            ./installed/labor-scope measure --demo
+            # A file that is not as it should be is refused.
+            echo more >> "$(ls web/*.tar.gz)"
+            if LABOR_SCOPE_FROM="file://$PWD/web" LABOR_SCOPE_DIR="$PWD/refused" sh ../../install.sh; then exit 1; fi
+            test ! -e refused
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get install -y ./labor-scope-${{ matrix.name }}.deb
+            /usr/bin/labor-scope measure --demo
+            sudo apt-get remove -y labor-scope
+          elif [ "$RUNNER_OS" = macOS ]; then
+            hdiutil attach -quiet -mountpoint dmg labor-scope-macos.dmg
+            codesign --verify --strict "dmg/Labor Scope.app"
+            "dmg/Labor Scope.app/Contents/MacOS/labor-scope" measure --demo
+            hdiutil detach -quiet dmg
+          fi
+      - name: Install it as the README says, on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $server = Start-Process python '-m http.server 8765 --bind 127.0.0.1 --directory web' -PassThru -NoNewWindow
+          $env:LABOR_SCOPE_FROM = 'http://127.0.0.1:8765'
+          Start-Sleep 3
+          $before = [Environment]::GetEnvironmentVariable('Path', 'User')
+          # In the PowerShell that every Windows has, and in the new one.
+          powershell -NoProfile -Command 'Get-Content -Raw ../../install.ps1 | Invoke-Expression'
+          if ($LASTEXITCODE) { throw 'the script failed' }
+          pwsh -NoProfile -Command 'Get-Content -Raw ../../install.ps1 | Invoke-Expression'
+          if ($LASTEXITCODE) { throw 'the update failed' }
+          $app = "$env:LOCALAPPDATA\Programs\Labor Scope"
+          & "$app\labor-scope.exe" measure --demo
+          if ($LASTEXITCODE) { throw 'the program failed' }
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+          if (@($path -eq $app).Count -ne 1) { throw "not once in PATH: $path" }
+          Start-Process "$app\unins000.exe" '/VERYSILENT' -Wait
+          Start-Sleep 3
+          if ([Environment]::GetEnvironmentVariable('Path', 'User').Trim(';') -ne "$before".Trim(';')) { throw 'PATH is not as before' }
+          if (Test-Path "$app\labor-scope.exe") { throw 'still there' }
+          Stop-Process $server.Id
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: program-${{ matrix.name }}
-          path: rust/labor-scope/labor-scope-${{ matrix.name }}.*
+          path: rust/labor-scope/labor-scope-*.*
           if-no-files-found: error
 
   python:

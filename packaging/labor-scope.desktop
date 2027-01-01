@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Labor Scope
+Comment=Shows, controls and records a Labor Scope
+Exec=labor-scope
+Icon=labor-scope
+Terminal=false
+Categories=AudioVideo;Audio;Electronics;
+StartupWMClass=labor-scope

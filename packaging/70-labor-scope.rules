@@ -1,0 +1,2 @@
+# Whoever uses the computer may open the port of a Labor Scope, without the group dialout.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="381a", ATTRS{idProduct}=="1002", TAG+="uaccess"

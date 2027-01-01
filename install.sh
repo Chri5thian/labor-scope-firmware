@@ -1,0 +1,68 @@
+#!/bin/sh
+# Installs or updates labor-scope for the current user, on macOS and Linux:
+#   curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.sh | sh
+# LABOR_SCOPE_VERSION=v2.0 takes that version, and LABOR_SCOPE_DIR another folder than ~/.local/bin.
+set -eu
+
+fail() {
+    echo "labor-scope: $*" >&2
+    exit 1
+}
+
+# In a function, so that nothing happens if only a part of this file came in.
+main() {
+    case "$(uname -s) $(uname -m)" in
+        "Linux x86_64") file=labor-scope-linux-x64.tar.gz ;;
+        "Linux aarch64" | "Linux arm64") file=labor-scope-linux-arm64.tar.gz ;;
+        "Darwin "*) file=labor-scope-macos.tar.gz ;;
+        *) fail "there is no program for $(uname -s) on $(uname -m). You can build it yourself." ;;
+    esac
+    releases=https://github.com/Chri5thian/labor-scope-firmware/releases
+    if [ -n "${LABOR_SCOPE_VERSION:-}" ]; then
+        from=$releases/download/$LABOR_SCOPE_VERSION
+    else
+        from=$releases/latest/download
+    fi
+    # Only for the test of this file.
+    from=${LABOR_SCOPE_FROM:-$from}
+    to=${LABOR_SCOPE_DIR:-$HOME/.local/bin}
+
+    new=$(mktemp -d)
+    trap 'rm -rf "$new"' EXIT
+    echo "Downloading $file"
+    curl -fsSL "$from/$file" -o "$new/$file" || fail "could not download $from/$file"
+    curl -fsSL "$from/SHA256SUMS" -o "$new/SHA256SUMS" || fail "could not download the checksums"
+    sum=$(grep " [ *]\{0,1\}$file\$" "$new/SHA256SUMS" | cut -d ' ' -f 1)
+    if command -v sha256sum > /dev/null; then
+        found=$(sha256sum "$new/$file" | cut -d ' ' -f 1)
+    else
+        found=$(shasum -a 256 "$new/$file" | cut -d ' ' -f 1)
+    fi
+    [ -n "$sum" ] && [ "$sum" = "$found" ] || fail "the checksum is wrong. Nothing was installed."
+    tar -xzf "$new/$file" -C "$new"
+
+    program=$new/labor-scope
+    if ! "$program" --version > /dev/null 2>&1 && [ -f "$new/labor-scope-terminal" ]; then
+        echo "This computer misses the libraries for the window: libxcb1, libxkbcommon0 and"
+        echo "libxkbcommon-x11-0. Installing the version without the window."
+        program=$new/labor-scope-terminal
+    fi
+    "$program" --version > /dev/null || fail "the program does not start on this computer."
+    mkdir -p "$to"
+    # Next to it and then in its place, so that one that is running goes on.
+    cp "$program" "$to/labor-scope.new"
+    chmod 755 "$to/labor-scope.new"
+    mv -f "$to/labor-scope.new" "$to/labor-scope"
+
+    echo "Installed $("$to/labor-scope" --version) in $to"
+    case ":$PATH:" in
+        *":$to:"*) echo "Try it: labor-scope --demo" ;;
+        *)
+            echo "That folder is not in your PATH yet. Add this line to ~/.profile, or ~/.zprofile on a Mac:"
+            echo "  export PATH=\"$to:\$PATH\""
+            echo "Or start it as: $to/labor-scope --demo"
+            ;;
+    esac
+}
+
+main
