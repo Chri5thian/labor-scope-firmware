@@ -3,8 +3,7 @@ target/
 
 # Copied or derived from Erica Synths' firmware: never commit these.
 /dump/
-/analysis/*
-!/analysis/ghidra/
+/analysis/
 /rust/scope-core/assets/
 /rust/scope-core/tests/vectors/
 /rust/screens.png

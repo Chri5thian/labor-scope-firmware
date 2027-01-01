@@ -1,4 +1,4 @@
-//! For `analysis/ghidra/firmware.py`: makes the flash that holds the given files, or reads them
+//! For the checks in an emulator: makes the flash that holds the given files, or reads them
 //! back. A file is the length of its name (1 byte), its length (2 bytes), the name and the bytes.
 
 use std::io::{self, Read, Write};
