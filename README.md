@@ -7,8 +7,8 @@ Erica Synths x Moritz Klein EDU DIY Labor. Unofficial and unfinished.
 
 This firmware on a [Labor Scope](https://www.ericasynths.lv/edu-diy-labor-scope-3236/), board v4.0.
 
-**The variant that runs from RAM works on a real Scope. The variant for the flash has only run in an
-emulator.**
+**It works on a real Scope (board v4.0), from RAM and from the flash.** The tag `exact-copy` is the version
+that does the same as the original, bugs included, but for the differences listed below.
 
 - `rust/scope-core`: all behaviour, without hardware. Every screen and menu, the measurements, the
   settings, the files, and the program around them.
