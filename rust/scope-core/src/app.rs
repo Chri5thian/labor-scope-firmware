@@ -576,6 +576,8 @@ impl App {
                 self.asked_settings = true;
             }
             Some(UsbRequest::SaveState(slot)) => {
+                // As above, for a state that was loaded with the knob.
+                self.spectrum.use_size();
                 let saved = self.save_state(slot, files);
                 self.overlay.show(if saved { "Saved" } else { "Not saved" }, 1000, time);
                 self.asked_settings = true;

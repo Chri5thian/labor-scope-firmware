@@ -347,7 +347,7 @@ pub fn spectrum(
         let at_cursor = cursor.zip(meters).map(|(x, meters)| {
             // The edges of the column of the Scope that it is in.
             let [left, right] = [0.0, 1.0].map(|i| hertz_at(((x * 128.0).floor() + i) / 128.0));
-            volts(meters.amplitudes(ch).in_column(left, right), false, 2)
+            volts(meters.amplitudes(ch).in_column(left, right, log), false, 2)
         });
         let line = cells(
             &(ch + 1).to_string(),

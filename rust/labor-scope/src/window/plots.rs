@@ -160,7 +160,7 @@ impl Scales {
     /// What the Scope shows in a column.
     pub fn in_column(&self, amplitudes: &Amplitudes, column: u8) -> Option<f32> {
         let edge = |column: f32| self.hertz(column / COLUMNS as f32) as f64;
-        amplitudes.in_column(edge(column as f32), edge(column as f32 + 1.))
+        amplitudes.in_column(edge(column as f32), edge(column as f32 + 1.), self.log)
     }
 
     /// From 0 at the bottom to 1 at the top.

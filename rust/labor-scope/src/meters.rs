@@ -61,11 +61,18 @@ impl Amplitudes {
         Some(first + (next - first) * at.fract() as f32)
     }
 
-    /// What the Scope shows in one of its columns: the highest in it, or if it is narrower than a bin,
-    /// what there is at its left edge.
-    pub fn in_column(&self, left: f64, right: f64) -> Option<f32> {
-        let bins = [left, right].map(|hertz| (hertz / self.hertz).ceil() as usize);
-        let volts = self.volts.get(bins[0]..bins[1].min(self.volts.len())).unwrap_or_default();
+    /// What the Scope shows in one of its columns: the highest in it, or if it is narrow, what there
+    /// is at its left edge. Where the frequency is logarithmic it also counts the bins at the edges.
+    pub fn in_column(&self, left: f64, right: f64, log: bool) -> Option<f32> {
+        let [first, end] = [left, right].map(|hertz| hertz / self.hertz);
+        let bins = if !log {
+            first.ceil() as usize..end.ceil() as usize
+        } else if end - first > 2.0 {
+            first as usize..end as usize + 1
+        } else {
+            0..0
+        };
+        let volts = self.volts.get(bins.start..bins.end.min(self.volts.len())).unwrap_or_default();
         volts.iter().copied().max_by(f32::total_cmp).or_else(|| self.at(left))
     }
 }
@@ -305,15 +312,37 @@ mod tests {
         let amplitudes = Amplitudes { volts: vec![0., 1., 3.], hertz: 100. };
         assert_eq!([100., 150., 200.].map(|at| amplitudes.at(at)), [Some(1.), Some(2.), Some(3.)]);
         assert_eq!((amplitudes.at(250.), amplitudes.at(300.)), (Some(3.), None));
-        assert_eq!(amplitudes.in_column(50., 250.), Some(3.));
-        assert_eq!(amplitudes.in_column(110., 190.), Some(1.2));
-        assert_eq!(amplitudes.in_column(900., 950.), None);
+        assert_eq!(amplitudes.in_column(50., 250., false), Some(3.));
+        assert_eq!(amplitudes.in_column(110., 190., false), Some(1.2));
+        assert_eq!(amplitudes.in_column(900., 950., false), None);
 
-        // Column 2 of 128 up to 24 kHz. Its left edge is 375 Hz, and the 440 Hz are in it.
-        let mut meters = Meters::new(&settings(&[(Setting::SpectrumBlock, 4096)]));
-        meters.add(&signal(1.0));
-        assert!(meters.amplitudes(0).in_column(375., 562.5).unwrap() > 4.);
-        assert!(meters.amplitudes(0).in_column(562.5, 750.).unwrap() < 0.1);
+        // All columns of the Scope itself, up to 24 kHz.
+        for (block, log) in [(1024, false), (4096, false), (1024, true), (4096, true)] {
+            let mut meters = Meters::new(&settings(&[(Setting::SpectrumBlock, block)]));
+            let frames = signal(1.0);
+            // The first block is always of 1024.
+            meters.add(&frames[..1024 + if block == 1024 { 0 } else { block as usize }]);
+            let mut scope = Box::<Spectrum>::default();
+            scope.set_size(block as usize);
+            scope.use_size();
+            scope.log_frequency = log;
+            let from = if block == 1024 { 0 } else { 1024 };
+            frames[from..].iter().for_each(|frame| scope.push(*frame));
+            for ch in 0..2 {
+                let mut columns = [0; 128];
+                scope.stop();
+                scope.calculate(ch, &mut columns);
+                for (i, volts) in columns.into_iter().enumerate() {
+                    let edge = |i: usize| {
+                        let part = i as f64 / 128.0;
+                        if log { 10.0 * 2400f64.powf(part) } else { part * 24_000.0 }
+                    };
+                    let here = meters.amplitudes(ch).in_column(edge(i), edge(i + 1), log).unwrap();
+                    let there = volts as f32 / 1000.0;
+                    assert!((here - there).abs() < 0.1, "{block} {log} {ch} {i}: {here} {there}");
+                }
+            }
+        }
     }
 
     #[test]

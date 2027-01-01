@@ -942,6 +942,14 @@ fn a_state_has_what_the_computer_just_set() {
     d.settings(Request::LoadState(0));
     d.settings(Request::SaveState(1));
     assert_eq!(d.disk.files["state_0"], d.disk.files["state_1"]);
+
+    // Also after someone loads it with the knob.
+    d.change(Setting::SpectrumBlock, 256);
+    d.wait(40);
+    d.open(Screen::State);
+    d.events(&[Event::Turn(-9), Event::Click, Event::Turn(-9), Event::Click]);
+    d.settings(Request::SaveState(2));
+    assert_eq!(d.disk.files["state_0"], d.disk.files["state_2"]);
 }
 
 #[test]
