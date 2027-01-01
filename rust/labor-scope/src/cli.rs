@@ -49,9 +49,9 @@ const STYLES: Styles = Styles::styled()
 
 /// Shows and records the three channels of a Labor Scope.
 ///
-/// Without a command this opens the window. The Scope only sends a new picture while its
-/// own scope screen is open, which the command "screen scope" does. Spectrum, voltmeter, tuner,
-/// lissajous and record work on every screen.
+#[cfg_attr(feature = "window", doc = "Without a command this opens the window.")]
+/// The Scope only sends a new picture while its own scope screen is open, which the command
+/// "screen scope" does. Spectrum, voltmeter, tuner, lissajous and record work on every screen.
 #[derive(Debug, Parser)]
 #[command(name = "labor-scope", version, styles = STYLES)]
 struct Cli {
