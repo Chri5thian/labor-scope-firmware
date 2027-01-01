@@ -65,7 +65,8 @@ it is published there.
 
 ### Build it yourself
 
-On a Mac the window needs Xcode, as the command line tools alone cannot compile its graphics.
+On a Mac the window needs Xcode with its Metal toolchain: the command line tools alone cannot compile its
+graphics.
 On Linux the window needs the development files of Wayland, xkbcommon (with its X11 part), XCB and
 fontconfig; `.github/workflows/ci.yml` has the names for Ubuntu. If the port may not be opened, add
 yourself to the group that owns it, mostly `dialout`, and log in again. The program has not run on a Mac
@@ -164,6 +165,8 @@ New in version 5:
   display may be drawn a little less often. The requests of the original still work as before.
 - A larger Scope Width is right at once. The original shows a later part of the signal at the left
   until the next start. (Also in 1.02.)
+- It finds a request behind stray bytes of another program. The original then ignores every request until
+  the cable is plugged in again.
 
 In all versions:
 
@@ -181,7 +184,7 @@ In all versions:
 - Samples wait in a queue for the main loop. The original handles each one in its interrupt.
 - It tries three times to read the files before it erases them all. The original tries once.
 - A factory reset also stops the sampling, and the settings file is opened twice to save it.
-- USB: a request that came in pieces or with extra bytes cannot block the port, a configuration
+- USB: a request that came in pieces cannot block the port, a configuration
   above 1 is refused, and a reply can wait behind the one before it.
 - The serial port takes more than 255 bytes in one pass of the main loop.
 - The code for a second flash chip is left out. The Scope has none.
