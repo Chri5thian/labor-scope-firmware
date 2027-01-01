@@ -596,7 +596,7 @@ fn draw_note(frame: &mut Frame, area: Rect, ch: usize, note: Option<Note>) {
         return;
     };
     let words = match cents {
-        -2..=2 => "in tune".to_owned(),
+        -5..=5 => "in tune".to_owned(),
         3.. => format!("{cents} cents too high"),
         _ => format!("{} cents too low", -cents),
     };

@@ -121,7 +121,7 @@ pub const HELP: [(&str, &str); 7] = [
         "Scope screen",
         "run=running|stopped, time=1..2000 (ms), width=128|256|512, channel=1|2|3, \
          show=one|1+2|1+3|2+3, mode=auto|normal|single, edge=rising|falling|both, level=-20..20 (V), \
-         source=1|2|3, position=0..512 (columns before the trigger), scroll=-256..256 (columns), \
+         source=1|2|3, position=0..512 (columns before the trigger), scroll=-192..192 (columns), \
          grid=off|cross|dots|on, measure=vmin|vmax|vavg|vpp|vrms, \
          range1=5V|4V|3V|2V|1V|500mV|200mV|100mV, offset1=-20..20 (V)",
     ),

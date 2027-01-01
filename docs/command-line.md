@@ -210,7 +210,7 @@ This shows all names with their values:
       level=-20..20 (V)
       source=1|2|3
       position=0..512 (columns before the trigger)
-      scroll=-256..256 (columns)
+      scroll=-192..192 (columns)
       grid=off|cross|dots|on
       measure=vmin|vmax|vavg|vpp|vrms
       range1=5V|4V|3V|2V|1V|500mV|200mV|100mV
