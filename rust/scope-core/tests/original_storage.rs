@@ -1,5 +1,5 @@
 //! Does the same with the files as the original's program did in an emulator, and compares all
-//! that goes to the flash. `EmuStorage.java` has the format of the recordings.
+//! that goes to the flash.
 
 use std::{fs, mem};
 
