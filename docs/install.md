@@ -1,7 +1,7 @@
 # Install the program
 
 This installs the computer program: the window, the terminal view, the command line and the MCP server. It
-changes nothing on the Scope. For Python, see the [library](../rust/labor-scope-python/README.md).
+changes nothing on the Scope. The Python library is not in it: see [Python](#python).
 
 **There is no published release yet.** Until there is one, the links and the one-line commands below do not
 work: take the same files from the [pipeline](#before-there-is-a-release), or
@@ -69,6 +69,55 @@ That one does not touch the system, so you may have to add yourself to the group
 `dialout` (`sudo usermod -aG dialout $USER`, then log in again). Without the libraries of a desktop it
 installs the version without the window. To remove it: `rm ~/.local/bin/labor-scope`.
 
+## Python
+
+The library `labor_scope` is a package of its own. It does not need the program, and the program does not need
+it. You need Python 3.10 or newer, and it is best to use a virtual environment:
+
+```sh
+python -m venv .venv
+.venv\Scripts\activate           # Windows
+source .venv/bin/activate        # macOS and Linux
+```
+
+Then take one of these two ways.
+
+**A ready package.** Take the `.whl` file for your system from the release, or as
+[below](#before-there-is-a-release) from the artifacts that start with `python-`, and install it with its
+whole name:
+
+| System | File |
+|---|---|
+| Windows | `labor_scope-2.0.0-cp310-abi3-win_amd64.whl` |
+| macOS with Apple silicon | `labor_scope-2.0.0-cp310-abi3-macosx_11_0_arm64.whl` |
+| Linux x64 | `labor_scope-2.0.0-cp310-abi3-linux_x86_64.whl` |
+| Linux arm64 | `labor_scope-2.0.0-cp310-abi3-linux_aarch64.whl` |
+
+```sh
+python -m pip install labor_scope-2.0.0-cp310-abi3-win_amd64.whl
+```
+
+`cp310-abi3` means that it works with Python 3.10 and everything after it.
+
+**From the source**, for any system, also a Mac with Intel. It needs [Rust](https://rustup.rs) and Git, and
+takes a few minutes:
+
+```sh
+python -m pip install "labor-scope @ git+https://github.com/Chri5thian/labor-scope-firmware#subdirectory=rust/labor-scope-python"
+```
+
+It is not on PyPI, so do not use `pip install labor-scope`: that would be a package of somebody else, if there
+is one.
+
+See whether it works, without a Scope:
+
+```sh
+python -c "import labor_scope; print(labor_scope.Scope(demo=True).read().measure()[0])"
+```
+
+How to use it is in its [own documentation](../rust/labor-scope-python/README.md). To remove it:
+`python -m pip uninstall labor-scope`.
+
 ## About the one-line commands
 
 They download the newest release from GitHub, check its checksum, and install it. Nothing is installed if the
@@ -97,7 +146,8 @@ GitHub builds all these files with every change. This needs a GitHub account:
    mark.
 2. At the bottom, under Artifacts, take `program-windows-x64`, `program-macos`, `program-linux-x64` or
    `program-linux-arm64`.
-3. Unpack it. The installer is in it, and the program itself in a `.zip` or `.tar.gz`, which also works
+3. Unpack it. For Python there are `python-windows-latest`, `python-macos-latest`, `python-ubuntu-22.04` and
+   `python-ubuntu-22.04-arm`. In the others is the installer, and the program itself in a `.zip` or `.tar.gz`, which also works
    without installing. On a Mac that one needs this first, in its folder:
    `xattr -d com.apple.quarantine labor-scope`.
 
