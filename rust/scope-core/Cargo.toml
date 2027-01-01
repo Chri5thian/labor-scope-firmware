@@ -9,4 +9,5 @@ labor-scope = { path = "../labor-scope", default-features = false }
 
 [dependencies]
 littlefs-rust-core = { path = "../littlefs-rust-core", default-features = false }
+scope-meters = { path = "../scope-meters" }
 scope-protocol = { path = "../scope-protocol" }

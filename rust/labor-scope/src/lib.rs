@@ -4,6 +4,7 @@
 pub mod cli;
 pub mod link;
 pub mod mcp;
+pub mod meters;
 pub mod record;
 pub mod settings;
 pub mod timeline;

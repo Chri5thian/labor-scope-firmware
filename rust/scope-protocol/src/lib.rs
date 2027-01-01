@@ -10,6 +10,8 @@ pub const CHANNELS: usize = 3;
 pub const PART: usize = 768;
 /// Parts of the captured screens.
 pub const PARTS: usize = 8;
+/// States that the Scope can save.
+pub const STATES: u8 = 8;
 /// One sample of each channel in millivolts.
 pub type Frame = [i16; CHANNELS];
 
@@ -35,6 +37,16 @@ pub enum Request {
     Samples,
     /// Stops keeping samples. No answer.
     StopRecording,
+    /// As [`Request::Record`], but only to look at: the Scope may save a file meanwhile, and then
+    /// misses samples.
+    Watch,
+    /// Takes the settings of all measuring screens from one of the [`STATES`], from 0. The answer is
+    /// [`Settings`], as of the next two.
+    LoadState(u8),
+    /// Can take longer than the others.
+    SaveState(u8),
+    /// Starts the lowest and highest value of the voltmeter again.
+    ResetVoltmeter,
 }
 
 impl Request {
@@ -47,6 +59,10 @@ impl Request {
             Self::Samples => (5, 0),
             Self::StopRecording => (6, 0),
             Self::Hold => (7, 0),
+            Self::LoadState(slot) => (8, slot as i16),
+            Self::SaveState(slot) => (9, slot as i16),
+            Self::ResetVoltmeter => (10, 0),
+            Self::Watch => (11, 0),
             Self::Change(setting, value) => (CHANGE + setting.number() as u16, value),
         };
         let ([a, b, c, d], [e, f], [g, h]) = (START, value.to_le_bytes(), command.to_le_bytes());
@@ -58,6 +74,8 @@ impl Request {
         if [a, b, c, d] != START {
             return None;
         }
+        let value = i16::from_le_bytes([e, f]);
+        let slot = || u8::try_from(value).ok().filter(|slot| *slot < STATES);
         Some(match u16::from_le_bytes([g, h]) {
             1 => Self::FirstPart,
             2 => Self::NextPart,
@@ -66,15 +84,20 @@ impl Request {
             5 => Self::Samples,
             6 => Self::StopRecording,
             7 => Self::Hold,
+            8 => Self::LoadState(slot()?),
+            9 => Self::SaveState(slot()?),
+            10 => Self::ResetVoltmeter,
+            11 => Self::Watch,
             command => {
                 let number = command.checked_sub(CHANGE)? as usize;
-                Self::Change(*Setting::ALL.get(number)?, i16::from_le_bytes([e, f]))
+                Self::Change(*Setting::ALL.get(number)?, value)
             }
         })
     }
 }
 
-/// A setting of the scope screen. Each has one number as its value.
+/// A setting of the Scope. Each has one number as its value. Those without the name of a screen are
+/// of the scope screen, and the coupling is of all screens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     /// 0 is stopped.
@@ -109,10 +132,65 @@ pub enum Setting {
     Offset(u8),
     /// Of a channel: 0 is DC, 1 is AC.
     Coupling(u8),
+    /// What the Scope shows, by the number of [`Screen`]. 0 if the Scope has an older version 5,
+    /// which does not know this and all that follow.
+    Screen,
+    /// 0 is stopped.
+    LissajousRun,
+    /// Milliseconds that it shows: 10 to 8000.
+    LissajousTime,
+    /// The channel that the knob changes, from 0.
+    LissajousChannel,
+    /// Horizontal and vertical: 1+2, 1+3 or 2+3.
+    LissajousAxes,
+    /// Dots or lines.
+    LissajousDraw,
+    /// As [`Setting::Grid`].
+    LissajousGrid,
+    /// As [`Setting::Range`].
+    LissajousRange(u8),
+    /// As [`Setting::Offset`].
+    LissajousOffset(u8),
+    /// 0 is stopped.
+    SpectrumRun,
+    /// From 0.
+    SpectrumChannel,
+    /// Of the height: 0 is linear, 1 is logarithmic.
+    SpectrumScale,
+    /// Volts at the top when that is linear: 1 to 10.
+    SpectrumTop,
+    /// Of the frequency: 0 is linear, 1 is logarithmic.
+    SpectrumFrequency,
+    /// Hertz at the right: 1500, 3000, 6000, 12000 or 24000.
+    SpectrumMax,
+    /// Samples per calculation: 256, 512, 1024, 2048 or 4096.
+    SpectrumBlock,
+    /// Off or on.
+    SpectrumGrid,
+    /// Its column, 0 to 127.
+    SpectrumCursor,
+    /// From 0.
+    VoltmeterChannel,
+    /// Mean or RMS.
+    VoltmeterMode,
+    /// From 0.
+    TunerChannel,
+    /// Of the display, in percent.
+    Brightness,
+    /// Time without a touch until the display dims, as a number of the Scope's menu: off, 10 or 30
+    /// seconds, 1, 2, 5, 10, 15, 20, 25 or 30 minutes.
+    Dim,
+    /// The same for the screen saver.
+    ScreenSaver,
+    /// Whether the knob goes through all times.
+    FineTime,
+    /// From which time on the scope screen draws without a trigger, as a number of the Scope's menu:
+    /// 100, 200 or 500 ms, 1 or 2 s, or never.
+    NoTrigger,
 }
 
 impl Setting {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 52] = [
         Self::Run,
         Self::Time,
         Self::Width,
@@ -135,12 +213,84 @@ impl Setting {
         Self::Coupling(0),
         Self::Coupling(1),
         Self::Coupling(2),
+        Self::Screen,
+        Self::LissajousRun,
+        Self::LissajousTime,
+        Self::LissajousChannel,
+        Self::LissajousAxes,
+        Self::LissajousDraw,
+        Self::LissajousGrid,
+        Self::LissajousRange(0),
+        Self::LissajousRange(1),
+        Self::LissajousRange(2),
+        Self::LissajousOffset(0),
+        Self::LissajousOffset(1),
+        Self::LissajousOffset(2),
+        Self::SpectrumRun,
+        Self::SpectrumChannel,
+        Self::SpectrumScale,
+        Self::SpectrumTop,
+        Self::SpectrumFrequency,
+        Self::SpectrumMax,
+        Self::SpectrumBlock,
+        Self::SpectrumGrid,
+        Self::SpectrumCursor,
+        Self::VoltmeterChannel,
+        Self::VoltmeterMode,
+        Self::TunerChannel,
+        Self::Brightness,
+        Self::Dim,
+        Self::ScreenSaver,
+        Self::FineTime,
+        Self::NoTrigger,
     ];
 
     fn number(self) -> usize {
         // INFALLIBLE: all settings are in the list, and no channel is past the last one.
         Self::ALL.iter().position(|&setting| setting == self).unwrap()
     }
+}
+
+/// The original's screens, with its numbers. The computer can open those from the scope to the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Welcome = 1,
+    Scope = 2,
+    Lissajous = 3,
+    Spectrum = 4,
+    Voltmeter = 5,
+    Tuner = 6,
+    State = 7,
+    Settings = 8,
+    Menu = 9,
+    Calibration = 10,
+    ScreenSaver = 11,
+    Factory = 12,
+}
+
+impl Screen {
+    /// Those that the computer can open.
+    pub const OPEN: [Self; 8] = [
+        Self::Scope,
+        Self::Lissajous,
+        Self::Spectrum,
+        Self::Voltmeter,
+        Self::Tuner,
+        Self::State,
+        Self::Settings,
+        Self::Menu,
+    ];
+}
+
+/// What the Scope has, which cannot be changed as a setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Device {
+    /// A bit for each of the [`STATES`] that holds something, the lowest for the first.
+    pub states: u8,
+    /// Version of its hardware, 0 if unknown.
+    pub board: u8,
+    /// Of the firmware: 5 and 0 for 5.0.
+    pub version: [u8; 2],
 }
 
 /// How the captured screens were made, which [`Settings`] can be past already.
@@ -159,6 +309,7 @@ pub struct Picture {
 pub struct Settings {
     values: [i16; Setting::ALL.len()],
     pub picture: Picture,
+    pub device: Device,
 }
 
 impl Settings {
@@ -166,9 +317,17 @@ impl Settings {
     const START: [u8; 4] = *b"LS5\x01";
     /// Its end, so that it cannot be a picture of the original firmware by chance.
     const END: [u8; 4] = *b"5SL\x01";
+    /// Of the [`Device`], from the end. New settings come behind the others, where an older version
+    /// has zeros, so the layout can stay.
+    const DEVICE: usize = PART - 12;
 
-    pub fn new(value: impl FnMut(Setting) -> i16, picture: Picture) -> Self {
-        Self { values: Setting::ALL.map(value), picture }
+    pub fn new(value: impl FnMut(Setting) -> i16, picture: Picture, device: Device) -> Self {
+        Self { values: Setting::ALL.map(value), picture, device }
+    }
+
+    /// Whether the Scope knows more than the settings of its scope screen.
+    pub fn is_complete(&self) -> bool {
+        self.get(Setting::Screen) != 0
     }
 
     pub fn get(&self, setting: Setting) -> i16 {
@@ -190,6 +349,8 @@ impl Settings {
         for (to, value) in out[8..].as_chunks_mut().0.iter_mut().zip(values) {
             *to = value.to_le_bytes();
         }
+        let Device { states, board, version: [major, minor] } = self.device;
+        out[Self::DEVICE..][..4].copy_from_slice(&[states, board, major, minor]);
         out
     }
 
@@ -204,7 +365,9 @@ impl Settings {
             let (ranges, offsets) = ([0; CHANNELS].map(|_| next()), [0; CHANNELS].map(|_| next()));
             let count = u32::from_le_bytes(count);
             let picture = Picture { count, time, width, ranges, offsets };
-            Self { values: Setting::ALL.map(|_| next()), picture }
+            let [states, board, major, minor] = [0, 1, 2, 3].map(|i| bytes[Self::DEVICE + i]);
+            let device = Device { states, board, version: [major, minor] };
+            Self { values: Setting::ALL.map(|_| next()), picture, device }
         })
     }
 }
@@ -278,3 +441,5 @@ impl Samples {
         })
     }
 }
+
+const _: () = assert!(24 + 2 * Setting::ALL.len() <= Settings::DEVICE);

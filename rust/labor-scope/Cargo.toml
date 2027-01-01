@@ -19,6 +19,7 @@ gpui_platform = { version = "0.3", optional = true, features = ["font-kit", "way
 indicatif = "0.18"
 ratatui = "0.30"
 rmcp = { version = "3", features = ["server", "transport-io", "macros"] }
+scope-meters = { path = "../scope-meters" }
 scope-protocol = { path = "../scope-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

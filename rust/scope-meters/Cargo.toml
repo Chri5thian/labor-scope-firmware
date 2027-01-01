@@ -1,0 +1,12 @@
+[package]
+name = "scope-meters"
+version = "0.1.0"
+edition = "2024"
+description = "What the measuring screens of a Labor Scope calculate"
+publish = false
+
+[lib]
+bench = false
+
+[dependencies]
+scope-protocol = { path = "../scope-protocol" }

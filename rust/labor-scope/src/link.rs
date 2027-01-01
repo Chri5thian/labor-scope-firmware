@@ -8,11 +8,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use scope_protocol::{Frame, PART, Picture, Request, Samples, Setting, Settings};
+use scope_meters::lissajous;
+use scope_protocol::{
+    Device, Frame, PART, Picture, Request, STATES, Samples, Screen, Setting, Settings,
+};
 use serialport::{SerialPort, SerialPortType};
 
 use crate::{
-    settings::sorted,
+    settings::{needs_complete, sorted},
     trace::{BYTES, CHANNELS, COLUMNS, RANGES, SAMPLE_RATE, Setup, Trace},
 };
 
@@ -108,6 +111,30 @@ impl Source {
         }
     }
 
+    /// Takes the settings of all measuring screens from a state, from 0. Gives them as they are then.
+    pub fn load_state(&mut self, slot: u8) -> io::Result<Settings> {
+        match self {
+            Self::Usb(link) => link.load_state(slot),
+            Self::Demo(demo) => demo.load_state(slot),
+        }
+    }
+
+    /// Saves the settings of all measuring screens in a state, from 0, instead of what it has.
+    pub fn save_state(&mut self, slot: u8) -> io::Result<Settings> {
+        match self {
+            Self::Usb(link) => link.save_state(slot),
+            Self::Demo(demo) => Ok(demo.save_state(slot)),
+        }
+    }
+
+    /// Starts the lowest and highest value of the Scope's voltmeter again.
+    pub fn reset_voltmeter(&mut self) -> io::Result<()> {
+        match self {
+            Self::Usb(link) => link.reset_voltmeter(),
+            Self::Demo(_) => Ok(()),
+        }
+    }
+
     /// Whether the Scope can record without gaps. Only the original firmware cannot.
     pub fn records(&mut self) -> io::Result<bool> {
         Ok(self.settings()?.is_some())
@@ -121,6 +148,15 @@ impl Source {
                 demo.recording = Some((Instant::now(), 0));
                 Ok(())
             }
+        }
+    }
+
+    /// As [`Self::start_recording`], but only to look at: the Scope may save a file meanwhile, and
+    /// then misses samples.
+    pub fn start_watching(&mut self) -> io::Result<()> {
+        match self {
+            Self::Usb(link) => link.start_watching(),
+            Self::Demo(_) => self.start_recording(),
         }
     }
 
@@ -261,6 +297,9 @@ impl<P: Read + Write> Link<P> {
 
     pub fn change(&mut self, changes: &[(Setting, i16)]) -> io::Result<Settings> {
         let work = |link: &mut Self| {
+            if changes.iter().any(|(setting, _)| needs_complete(*setting)) {
+                link.ask_complete()?;
+            }
             for (setting, value) in sorted(changes) {
                 link.ask_settings(Request::Change(setting, value))?;
             }
@@ -269,9 +308,69 @@ impl<P: Read + Write> Link<P> {
         self.with(work, |_| Err(original("change its settings from the computer")))
     }
 
-    pub fn start_recording(&mut self) -> io::Result<()> {
+    /// The settings of a Scope that has those of all screens. The first version 5 does not answer
+    /// any request about the others.
+    fn ask_complete(&mut self) -> io::Result<Settings> {
+        let settings = self.ask_settings(Request::Settings)?;
+        settings.is_complete().then_some(settings).ok_or_else(|| {
+            let why = "The firmware of this Scope is an older version 5, which the computer can only \
+                       ask about its scope screen. Install the newest one.";
+            io::Error::new(io::ErrorKind::Unsupported, why)
+        })
+    }
+
+    pub fn load_state(&mut self, slot: u8) -> io::Result<Settings> {
         let work = |link: &mut Self| {
-            let start = link.ask_samples(Request::Record)?;
+            filled(&link.ask_complete()?, slot)?;
+            link.ask_settings(Request::LoadState(slot))
+        };
+        self.with(work, |_| Err(original("load a state from the computer")))
+    }
+
+    pub fn save_state(&mut self, slot: u8) -> io::Result<Settings> {
+        let work = |link: &mut Self| {
+            link.ask_complete()?;
+            link.send(Request::SaveState(slot))?;
+            // Its memory can take longer than one answer may.
+            let mut answer = link.receive();
+            for _ in 0..5 {
+                if !answer.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::TimedOut) {
+                    break;
+                }
+                answer = link.receive();
+            }
+            let settings = Settings::from_bytes(&answer?).ok_or_else(strange)?;
+            let saved = settings.device.states >> slot & 1 == 1;
+            saved
+                .then_some(settings)
+                .ok_or_else(|| io::Error::other("The Scope could not save it."))
+        };
+        self.with(work, |_| Err(original("save a state from the computer")))
+    }
+
+    pub fn reset_voltmeter(&mut self) -> io::Result<()> {
+        let work = |link: &mut Self| {
+            link.ask_complete()?;
+            link.ask_settings(Request::ResetVoltmeter).map(drop)
+        };
+        self.with(work, |_| Err(original("reset its voltmeter from the computer")))
+    }
+
+    pub fn start_recording(&mut self) -> io::Result<()> {
+        self.start(Request::Record)
+    }
+
+    pub fn start_watching(&mut self) -> io::Result<()> {
+        self.start(Request::Watch)
+    }
+
+    fn start(&mut self, mut request: Request) -> io::Result<()> {
+        let work = |link: &mut Self| {
+            // The first version 5 never saves a file by itself, so there it is the same.
+            if !link.ask_settings(Request::Settings)?.is_complete() {
+                request = Request::Record;
+            }
+            let start = link.ask_samples(request)?;
             link.next = start.first.wrapping_add(start.frames().len() as u32);
             link.gaps = start.gaps;
             (link.ahead, link.failed) = (None, None);
@@ -380,6 +479,15 @@ impl<P: Read + Write> Link<P> {
     }
 }
 
+/// Whether there is something in that state.
+fn filled(settings: &Settings, slot: u8) -> io::Result<()> {
+    if slot < STATES && settings.device.states >> slot & 1 == 1 {
+        return Ok(());
+    }
+    let why = format!("State {} of the Scope is empty.", slot as u16 + 1);
+    Err(io::Error::new(io::ErrorKind::NotFound, why))
+}
+
 fn strange() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -400,6 +508,7 @@ pub struct Demo {
     last: Option<Trace>,
     /// When the recording started, and how many samples were given.
     recording: Option<(Instant, u64)>,
+    states: [Option<Settings>; STATES as usize],
 }
 
 impl Demo {
@@ -408,13 +517,23 @@ impl Demo {
             Setting::Run | Setting::Time => 1,
             Setting::Width => COLUMNS as i16,
             Setting::Position => COLUMNS as i16 / 2,
-            Setting::Grid => 3,
+            Setting::Grid | Setting::LissajousGrid => 3,
+            Setting::Screen => Screen::Scope as i16,
+            Setting::LissajousRun | Setting::SpectrumRun | Setting::SpectrumGrid => 1,
+            Setting::LissajousTime => 10,
+            Setting::SpectrumTop => 10,
+            Setting::SpectrumMax => 24_000,
+            Setting::SpectrumBlock => 1024,
+            Setting::Brightness => 70,
+            Setting::NoTrigger => 2,
             _ => 0,
         };
         let (ranges, offsets) = ([0; CHANNELS], [0; CHANNELS]);
         let picture = Picture { count: 0, time: 1, width: COLUMNS as i16, ranges, offsets };
-        let settings = Settings::new(first, picture);
-        Self { start: Instant::now(), settings, last: None, recording: None }
+        let device = Device { states: 0, board: 4, version: [5, 0] };
+        let settings = Settings::new(first, picture, device);
+        let states = [None; STATES as usize];
+        Self { start: Instant::now(), settings, last: None, recording: None, states }
     }
 
     /// Volts after so many seconds.
@@ -426,20 +545,86 @@ impl Demo {
         }
     }
 
+    /// As the Scope: all but what its Settings screen has.
+    fn load_state(&mut self, slot: u8) -> io::Result<Settings> {
+        filled(&self.settings, slot)?;
+        let Some(saved) = self.states[slot as usize] else { return Ok(self.settings) };
+        let (picture, device) = (self.settings.picture, self.settings.device);
+        let value = |setting| match setting {
+            Setting::Width
+            | Setting::Position
+            | Setting::Brightness
+            | Setting::Dim
+            | Setting::ScreenSaver
+            | Setting::FineTime
+            | Setting::NoTrigger => self.settings.get(setting),
+            _ => saved.get(setting),
+        };
+        self.settings = Settings::new(value, picture, device);
+        Ok(self.settings)
+    }
+
+    fn save_state(&mut self, slot: u8) -> Settings {
+        if let Some(state) = self.states.get_mut(slot as usize) {
+            *state = Some(self.settings);
+            self.settings.device.states |= 1 << slot;
+        }
+        self.settings
+    }
+
     fn change(&mut self, changes: &[(Setting, i16)]) -> Settings {
         for (setting, value) in sorted(changes) {
+            let next =
+                |all: &[i16]| *all.iter().find(|&&one| one >= value).unwrap_or(&all[all.len() - 1]);
+            let value = match setting {
+                Setting::LissajousTime => {
+                    let (count, span) = lissajous::points_for(value);
+                    lissajous::time(count, span) as i16
+                }
+                Setting::SpectrumMax => next(&[1500, 3000, 6000, 12_000, 24_000]),
+                Setting::SpectrumBlock => next(&[256, 512, 1024, 2048, 4096]),
+                _ => value,
+            };
             let width = self.settings.get(Setting::Width);
             let (low, high) = match setting {
                 Setting::Time => (1, 2000),
                 Setting::Width => (128, COLUMNS as i16),
-                Setting::Channel | Setting::Source | Setting::Mode | Setting::Edge => (0, 2),
-                Setting::Show | Setting::Grid => (0, 3),
+                Setting::Channel
+                | Setting::Source
+                | Setting::Mode
+                | Setting::Edge
+                | Setting::LissajousChannel
+                | Setting::LissajousAxes
+                | Setting::SpectrumChannel
+                | Setting::VoltmeterChannel
+                | Setting::TunerChannel => (0, 2),
+                Setting::Show | Setting::Grid | Setting::LissajousGrid => (0, 3),
                 Setting::Position => (0, width),
                 Setting::Scroll => ((128 - width) / 2, (width - 128) / 2),
                 Setting::Measure => (0, 4),
-                Setting::Level | Setting::Offset(_) => (-20_000, 20_000),
-                Setting::Range(_) => (0, RANGES.len() as i16 - 1),
-                Setting::Run | Setting::Coupling(_) => (0, 1),
+                Setting::Level | Setting::Offset(_) | Setting::LissajousOffset(_) => {
+                    (-20_000, 20_000)
+                }
+                Setting::Range(_) | Setting::LissajousRange(_) => (0, RANGES.len() as i16 - 1),
+                Setting::Run
+                | Setting::Coupling(_)
+                | Setting::LissajousRun
+                | Setting::LissajousDraw
+                | Setting::SpectrumRun
+                | Setting::SpectrumScale
+                | Setting::SpectrumFrequency
+                | Setting::SpectrumGrid
+                | Setting::VoltmeterMode
+                | Setting::FineTime => (0, 1),
+                Setting::Screen => (Screen::Scope as i16, Screen::Menu as i16),
+                Setting::SpectrumTop => (1, 10),
+                Setting::SpectrumCursor => (0, 127),
+                Setting::Brightness => (0, 100),
+                Setting::Dim | Setting::ScreenSaver => (0, 10),
+                Setting::NoTrigger => (0, 5),
+                Setting::LissajousTime | Setting::SpectrumMax | Setting::SpectrumBlock => {
+                    (value, value)
+                }
             };
             self.settings.set(setting, value.clamp(low, high));
             if setting == Setting::Width {

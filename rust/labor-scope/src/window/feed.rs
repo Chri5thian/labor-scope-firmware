@@ -505,7 +505,7 @@ impl Shared {
 mod tests {
     use std::{collections::VecDeque, sync::mpsc};
 
-    use scope_protocol::Picture;
+    use scope_protocol::{Device, Picture};
 
     use super::*;
     use crate::trace::{BYTES, CHANNELS, COLUMNS};
@@ -599,7 +599,11 @@ mod tests {
             let (ranges, offsets) = ([0; CHANNELS], [0; CHANNELS]);
             let picture = Picture { count: 0, time: 1, width: 512, ranges, offsets };
             Self(Arc::new(Mutex::new(Inside {
-                settings: Settings::new(|s| (s == Setting::Time) as i16, picture),
+                settings: Settings::new(
+                    |s| (s == Setting::Time) as i16,
+                    picture,
+                    Device::default(),
+                ),
                 changes: Vec::new(),
                 busy: false,
                 batches: VecDeque::new(),

@@ -266,7 +266,7 @@ fn replay(name: &str) {
                 // New: the original does not answer any others.
                 let old = [Request::FirstPart, Request::NextPart];
                 if Request::from_bytes(&request).is_none_or(|request| old.contains(&request)) {
-                    app.usb_request(&request);
+                    app.usb_request(&request, &mut disk, time);
                 }
             }
             if usb_empty && let Some(part) = app.usb_part() {

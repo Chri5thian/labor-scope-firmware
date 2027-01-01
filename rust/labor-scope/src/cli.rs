@@ -349,10 +349,12 @@ fn warning(text: &str) {
 
 /// [`settings::HELP`] with each setting on its own line.
 fn names_and_values() -> String {
-    let lines = |text: &str| text.replace(", ", "\n  ");
-    let (all, channel) = settings::HELP.split_once(", and ").unwrap_or((settings::HELP, ""));
-    let (how, channel) = channel.split_once(": ").unwrap_or(("", channel));
-    format!("Names and values:\n  {}\n\nAnd {how}:\n  {}", lines(all), lines(channel))
+    let group =
+        |(title, names): (&str, &str)| format!("{title}:\n  {}", names.replace(", ", "\n  "));
+    let groups = settings::HELP.map(group).join("\n\n");
+    format!(
+        "{groups}\n\nThose with a 1 also exist with 2 and 3, and without a number for all channels."
+    )
 }
 
 fn print_settings(settings: &settings::Settings, json: bool) -> io::Result<()> {

@@ -1,5 +1,7 @@
 //! Scope view: min/max decimation, trigger, pre-trigger history and roll mode.
 
+pub use scope_meters::Range;
+
 use crate::{CHANNELS, Frame, GAINS, fma, saturate, sqrt};
 
 pub const MAX_WIDTH: usize = 512;
@@ -60,13 +62,6 @@ impl TimeBase {
             Self::Fine(n) => n,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Range {
-    pub offset_mv: i16,
-    /// Index into [`GAINS`].
-    pub gain: u8,
 }
 
 /// Measurements over one screen, in mV.

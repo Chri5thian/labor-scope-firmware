@@ -91,11 +91,11 @@ impl Device {
     }
     /// All parts of the captured screens.
     fn captured(&mut self) -> Vec<i16> {
-        self.app.usb_request(&request(1));
+        self.app.usb_request(&request(1), &mut self.disk, self.time);
         let mut bytes = Vec::new();
         while let Some(part) = self.app.usb_part() {
             bytes.extend(part);
-            self.app.usb_request(&request(2));
+            self.app.usb_request(&request(2), &mut self.disk, self.time);
         }
         bytes.as_chunks().0.iter().map(|&b| i16::from_le_bytes(b)).collect()
     }
@@ -103,7 +103,7 @@ impl Device {
 
 impl Device {
     fn ask(&mut self, request: Request) -> Option<[u8; 768]> {
-        self.app.usb_request(&request.to_bytes());
+        self.app.usb_request(&request.to_bytes(), &mut self.disk, self.time);
         let answer = self.app.usb_part();
         assert!(self.app.usb_part().is_none(), "one answer");
         answer
@@ -203,7 +203,7 @@ fn scope_width_at_the_start() {
 fn usb_parts() {
     let mut d = Device::new(Disk::default());
     let ask = |d: &mut Device, command| {
-        d.app.usb_request(&request(command));
+        d.app.usb_request(&request(command), &mut d.disk, d.time);
         d.app.usb_part().is_some()
     };
     assert!(d.app.usb_part().is_none());
@@ -211,9 +211,9 @@ fn usb_parts() {
     assert!(ask(&mut d, 1));
     assert!(d.app.usb_part().is_none(), "one part per request");
     assert!(!ask(&mut d, 9));
-    d.app.usb_request(&[0xee, 0xff, 0xc0, 0xa4, 0, 0, 1, 0]);
+    d.app.usb_request(&[0xee, 0xff, 0xc0, 0xa4, 0, 0, 1, 0], &mut d.disk, d.time);
     assert!(d.app.usb_part().is_none(), "wrong number");
-    d.app.usb_request(&request(2));
+    d.app.usb_request(&request(2), &mut d.disk, d.time);
     assert!(ask(&mut d, 2) && d.app.usb_part().is_none(), "two requests, one answer");
     for _ in 2..8 {
         assert!(ask(&mut d, 2));
@@ -698,11 +698,217 @@ fn a_held_picture_keeps_its_settings() {
     d.open(Screen::Scope);
     d.samples(20_000, [1848; 3]);
     let before = d.settings(Request::Settings).picture;
-    d.app.usb_request(&Request::Hold.to_bytes());
-    d.app.usb_request(&Request::Change(Setting::Range(0), 5).to_bytes());
+    d.app.usb_request(&Request::Hold.to_bytes(), &mut d.disk, d.time);
+    d.app.usb_request(&Request::Change(Setting::Range(0), 5).to_bytes(), &mut d.disk, d.time);
     d.samples(20_000, [1848; 3]);
     let held = UsbSettings::from_bytes(&d.app.usb_part().unwrap()).unwrap().picture;
     assert_eq!(held, before);
     assert_eq!(d.ask(Request::NextPart).unwrap()[..2], 976_i16.to_le_bytes());
     assert_eq!(d.settings(Request::Settings).picture.ranges[0], 5);
+}
+
+impl Device {
+    /// Frames until `ms` milliseconds later.
+    fn wait(&mut self, ms: u32) {
+        let end = self.time + ms;
+        while self.time < end {
+            self.frame();
+        }
+    }
+}
+
+#[test]
+fn the_computer_changes_every_setting() {
+    let mut d = Device::new(Disk::default());
+    for setting in Setting::ALL {
+        let values: &[i16] = match setting {
+            Setting::Screen => &[3, 4, 5, 6, 7, 8, 9, 2],
+            Setting::Time => &[2, 2000],
+            Setting::Width => &[256, 512, 128],
+            Setting::Position => &[0, 100],
+            // Only with a larger width.
+            Setting::Scroll => &[0],
+            Setting::Show | Setting::Grid | Setting::LissajousGrid => &[0, 3],
+            Setting::Measure => &[4, 0],
+            Setting::Level | Setting::Offset(_) | Setting::LissajousOffset(_) => &[-20_000, 50],
+            Setting::Range(_) | Setting::LissajousRange(_) => &[7, 1],
+            Setting::LissajousTime => &[10, 250, 500, 8000],
+            Setting::SpectrumTop => &[1, 10],
+            Setting::SpectrumMax => &[1500, 12_000, 24_000],
+            Setting::SpectrumBlock => &[256, 4096, 1024],
+            Setting::SpectrumCursor => &[0, 127],
+            Setting::Brightness => &[0, 100],
+            Setting::Dim | Setting::ScreenSaver => &[10, 0],
+            Setting::NoTrigger => &[5, 2],
+            Setting::Channel
+            | Setting::Source
+            | Setting::Mode
+            | Setting::Edge
+            | Setting::LissajousChannel
+            | Setting::LissajousAxes
+            | Setting::SpectrumChannel
+            | Setting::VoltmeterChannel
+            | Setting::TunerChannel => &[2, 1, 0],
+            Setting::Run
+            | Setting::Coupling(_)
+            | Setting::LissajousRun
+            | Setting::LissajousDraw
+            | Setting::SpectrumRun
+            | Setting::SpectrumScale
+            | Setting::SpectrumFrequency
+            | Setting::SpectrumGrid
+            | Setting::VoltmeterMode
+            | Setting::FineTime => &[1, 0],
+        };
+        for &value in values {
+            assert_eq!(
+                d.settings(Request::Change(setting, value)).get(setting),
+                value,
+                "{setting:?}"
+            );
+            d.wait(40);
+            assert_eq!(d.settings(Request::Settings).get(setting), value, "{setting:?} later");
+        }
+        // Nothing that the computer sends may break the Scope.
+        for value in [i16::MIN, -1, 9999, i16::MAX] {
+            let took = d.settings(Request::Change(setting, value)).get(setting);
+            d.wait(40);
+            assert_eq!(d.settings(Request::Change(setting, took)).get(setting), took);
+        }
+        d.settings(Request::Change(Setting::Screen, Screen::Scope as i16));
+        d.wait(40);
+    }
+}
+
+#[test]
+fn a_changed_setting_leaves_the_others() {
+    let mut d = Device::new(Disk::default());
+    d.settings(Request::Change(Setting::Time, 50));
+    let before = d.settings(Request::Settings);
+    // Applying it again would set the time back.
+    let same = d.settings(Request::Change(Setting::FineTime, 0));
+    assert_eq!(same, before);
+    let after = d.settings(Request::Change(Setting::LissajousRange(1), 3));
+    let others = |s: &UsbSettings| Setting::ALL.map(|setting| s.get(setting));
+    let changed: Vec<_> = Setting::ALL
+        .into_iter()
+        .zip(others(&before).into_iter().zip(others(&after)))
+        .filter(|(_, (a, b))| a != b)
+        .map(|(setting, _)| setting)
+        .collect();
+    assert_eq!(changed, [Setting::LissajousRange(1)]);
+}
+
+#[test]
+fn the_computer_opens_screens_from_anywhere() {
+    let mut d = Device::new(Disk::default());
+    let opens = |d: &mut Device, screen: Screen| {
+        let answer = d.settings(Request::Change(Setting::Screen, screen as i16));
+        assert_eq!(answer.get(Setting::Screen), screen as i16, "right away");
+        d.wait(40);
+        assert_eq!(d.screen(), screen);
+    };
+    // Each has its own menu again, and the knob works on it.
+    opens(&mut d, Screen::Spectrum);
+    d.events(&[Event::Click, Event::Turn(1), Event::Click, Event::Turn(1)]);
+    assert_eq!(d.settings(Request::Settings).get(Setting::SpectrumChannel), 1);
+
+    // The main menu points at it.
+    d.events(&[Event::LongPress, Event::Click]);
+    assert_eq!(d.screen(), Screen::Spectrum);
+
+    // From the screen saver, also out of the settings, which are then saved.
+    opens(&mut d, Screen::Settings);
+    d.events(&[Event::Click, Event::Turn(5)]);
+    d.settings(Request::Change(Setting::ScreenSaver, 1));
+    d.wait(11_000);
+    assert_eq!(d.screen(), Screen::ScreenSaver);
+    assert_eq!(d.settings(Request::Settings).get(Setting::Screen), Screen::ScreenSaver as i16);
+    opens(&mut d, Screen::Lissajous);
+    d.events(&[Event::Click, Event::Turn(1), Event::Click, Event::Turn(2)]);
+    assert_eq!(d.settings(Request::Settings).get(Setting::LissajousChannel), 2);
+    assert_eq!(d.disk.files["settings"][4], 75);
+
+    // Instead of an open question, which then does nothing any more.
+    opens(&mut d, Screen::Settings);
+    d.events(&[Event::Turn(7), Event::Click, Event::Turn(1)]);
+    opens(&mut d, Screen::Voltmeter);
+    d.events(&[Event::Click]);
+    assert_eq!(d.disk.restarts, 0);
+
+    // Those that the computer cannot open.
+    for screen in [0, 1, 10, 11, 12, 13] {
+        d.settings(Request::Change(Setting::Screen, screen));
+        d.wait(40);
+        assert_eq!(d.screen(), Screen::Voltmeter);
+    }
+}
+
+#[test]
+fn the_computer_saves_and_loads_states() {
+    let mut d = Device::new(Disk::default());
+    d.app.find_states(&mut d.disk);
+    assert_eq!(d.settings(Request::Settings).device.states, 0);
+    d.settings(Request::Change(Setting::Screen, Screen::Spectrum as i16));
+    d.wait(40);
+    d.settings(Request::Change(Setting::SpectrumTop, 3));
+    assert_eq!(d.settings(Request::SaveState(2)).device.states, 0b100);
+    d.settings(Request::Change(Setting::SpectrumTop, 9));
+    d.settings(Request::Change(Setting::Screen, Screen::Settings as i16));
+    d.wait(40);
+
+    // An empty one changes nothing.
+    assert_eq!(d.settings(Request::LoadState(7)).get(Setting::SpectrumTop), 9);
+    assert_eq!(d.screen(), Screen::Settings);
+    let loaded = d.settings(Request::LoadState(2));
+    assert_eq!(loaded.get(Setting::SpectrumTop), 3);
+    assert_eq!(loaded.get(Setting::Screen), Screen::Spectrum as i16);
+    d.wait(40);
+    assert_eq!(d.screen(), Screen::Spectrum);
+
+    // The next start still knows, and a file with something else does not count.
+    d.disk.files.insert("state_0".into(), vec![1; 100]);
+    let mut next = Device::new(d.disk);
+    next.app.find_states(&mut next.disk);
+    let device = next.settings(Request::Settings).device;
+    assert_eq!((device.states, device.board, device.version), (0b100, 4, [5, 0]));
+}
+
+#[test]
+fn changes_of_the_computer_are_saved_once() {
+    let mut d = Device::new(Disk::default());
+    let writes = d.disk.writes;
+    for brightness in 20..40 {
+        d.settings(Request::Change(Setting::Brightness, brightness));
+        d.wait(100);
+    }
+    assert_eq!(d.disk.writes, writes, "not for every step");
+    d.wait(2100);
+    assert_eq!(d.disk.writes, writes + 1);
+    assert_eq!(d.disk.files["settings"][4], 39);
+
+    // Not during a recording, as it would miss samples.
+    d.app.stream.use_memory(vec![[0; 3]; 1000].leak());
+    d.ask(Request::Record);
+    d.settings(Request::Change(Setting::Width, 256));
+    d.wait(5000);
+    assert_eq!(d.disk.writes, writes + 1);
+    d.ask(Request::StopRecording);
+    d.wait(40);
+    assert_eq!(d.disk.writes, writes + 2);
+    d.ask(Request::Watch);
+    d.settings(Request::Change(Setting::Width, 512));
+    d.wait(2100);
+    assert_eq!(d.disk.writes, writes + 3);
+}
+
+#[test]
+fn a_change_lights_the_display_again() {
+    let mut d = Device::new(Disk::default());
+    d.settings(Request::Change(Setting::Dim, 1));
+    d.wait(10_300);
+    assert!(d.frame().contrast.is_some(), "still going down");
+    d.settings(Request::Change(Setting::Brightness, 50));
+    let full = d.frame().contrast;
+    assert_eq!(full, Some(50));
 }

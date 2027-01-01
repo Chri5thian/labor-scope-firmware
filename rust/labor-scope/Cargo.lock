@@ -3161,6 +3161,7 @@ dependencies = [
  "indicatif",
  "ratatui",
  "rmcp",
+ "scope-meters",
  "scope-protocol",
  "serde",
  "serde_json",
@@ -5186,6 +5187,13 @@ dependencies = [
  "quote",
  "serde_derive_internals",
  "syn 3.0.14",
+]
+
+[[package]]
+name = "scope-meters"
+version = "0.1.0"
+dependencies = [
+ "scope-protocol",
 ]
 
 [[package]]

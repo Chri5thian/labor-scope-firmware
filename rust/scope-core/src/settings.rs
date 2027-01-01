@@ -1,5 +1,7 @@
 //! The settings, and the scrolling list that shows them.
 
+use scope_protocol::Setting;
+
 use crate::{
     assets::TITLE,
     canvas::{Align, Canvas, Rect},
@@ -11,6 +13,8 @@ use crate::{
     text::Label,
 };
 
+/// Of this program.
+pub const VERSION: [u8; 2] = [5, 0];
 const IDLE: [&str; 11] = ["Off", "10s", "30s", "1m", "2m", "5m", "10m", "15m", "20m", "25m", "30m"];
 const IDLE_MS: [u32; 11] = [
     0, 10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000, 1_200_000, 1_500_000, 1_800_000,
@@ -106,6 +110,35 @@ impl Settings {
         if let Some(known) = known.filter(|_| columns != scope.width as i16) {
             self.0[i] = known as u8;
             scope.set_width(WIDTHS[known]);
+        }
+    }
+
+    /// None if it is not one of these, as the width, which is the one of the scope.
+    fn item(setting: Setting) -> Option<Item> {
+        Some(match setting {
+            Setting::Brightness => Item::Brightness,
+            Setting::Dim => Item::Dim,
+            Setting::ScreenSaver => Item::ScreenSaver,
+            Setting::FineTime => Item::FineTime,
+            Setting::NoTrigger => Item::NoTrigger,
+            _ => return None,
+        })
+    }
+
+    /// A setting for the computer.
+    pub fn setting(&self, setting: Setting) -> Option<i16> {
+        Self::item(setting).map(|item| self.0[item as usize] as i16)
+    }
+
+    /// Takes the nearest value that there is.
+    pub fn set(&mut self, setting: Setting, value: i16, scope: &mut Scope) {
+        let Some(item) = Self::item(setting) else { return };
+        let i = item as usize;
+        let value = value.clamp(0, LAST_VALUE[i] as i16) as u8;
+        // Applying the fine time again would change the time.
+        if value != self.0[i] {
+            self.0[i] = value;
+            self.apply_item(item, scope);
         }
     }
 

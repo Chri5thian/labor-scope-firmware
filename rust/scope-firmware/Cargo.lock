@@ -832,6 +832,7 @@ name = "scope-core"
 version = "0.1.0"
 dependencies = [
  "littlefs-rust-core",
+ "scope-meters",
  "scope-protocol",
 ]
 
@@ -847,6 +848,13 @@ dependencies = [
  "rp235x-hal",
  "scope-core",
  "usb-device",
+]
+
+[[package]]
+name = "scope-meters"
+version = "0.1.0"
+dependencies = [
+ "scope-protocol",
 ]
 
 [[package]]

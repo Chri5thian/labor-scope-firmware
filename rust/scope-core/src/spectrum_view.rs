@@ -1,5 +1,7 @@
 //! The spectrum screen: the trace, its grid, peak and cursor, and its settings.
 
+use scope_protocol::Setting;
+
 use crate::{
     CHANNELS,
     assets::ARROW,
@@ -120,6 +122,46 @@ impl SpectrumView {
             Item::Grid => self.grid = switch(self.grid),
             Item::Peak => {}
             Item::Cursor => self.cursor = step_wide(self.cursor as i16, steps, 0..=127) as u8,
+        }
+    }
+
+    /// A setting for the computer, 0 if it is of another screen.
+    pub fn setting(&self, setting: Setting, spectrum: &Spectrum) -> i16 {
+        match setting {
+            Setting::SpectrumRun => spectrum.running() as i16,
+            Setting::SpectrumChannel => self.channel as i16,
+            Setting::SpectrumScale => spectrum.decibel as i16,
+            Setting::SpectrumTop => self.volts as i16,
+            Setting::SpectrumFrequency => spectrum.log_frequency as i16,
+            Setting::SpectrumMax => spectrum.max_frequency as i16,
+            Setting::SpectrumBlock => spectrum.wanted_size() as i16,
+            Setting::SpectrumGrid => self.grid as i16,
+            Setting::SpectrumCursor => self.cursor as i16,
+            _ => 0,
+        }
+    }
+
+    /// Takes the nearest value that the menu can reach, and for the highest frequency and the block
+    /// size the next higher one.
+    pub fn set(&mut self, setting: Setting, value: i16, spectrum: &mut Spectrum) {
+        match setting {
+            Setting::SpectrumRun if value != 0 => spectrum.run(),
+            Setting::SpectrumRun => spectrum.stop(),
+            Setting::SpectrumChannel => {
+                self.channel = value.clamp(0, CHANNELS as i16 - 1) as u8;
+            }
+            Setting::SpectrumScale => spectrum.decibel = value != 0,
+            Setting::SpectrumTop => self.volts = value.clamp(1, 10) as u8,
+            Setting::SpectrumFrequency => spectrum.log_frequency = value != 0,
+            Setting::SpectrumMax => {
+                let all = [LOWEST_MAX_FREQUENCY, 3000, 6000, 12_000, NYQUIST];
+                let enough = all.into_iter().find(|&max| max as i32 >= value as i32);
+                spectrum.max_frequency = enough.unwrap_or(NYQUIST);
+            }
+            Setting::SpectrumBlock => spectrum.set_size(value.max(0) as usize),
+            Setting::SpectrumGrid => self.grid = value != 0,
+            Setting::SpectrumCursor => self.cursor = value.clamp(0, 127) as u8,
+            _ => {}
         }
     }
 

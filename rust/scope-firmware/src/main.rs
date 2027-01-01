@@ -43,6 +43,7 @@ fn main() -> ! {
     let board = board::revision();
     let mut files = files::Flash::mount(adc);
     app.start(&mut files, board, board::millis());
+    app.find_states(&mut files);
     files.adc.start();
     let mut usb = usb::Usb::start(p.USB, p.USB_DPRAM, usb_clock, &mut p.RESETS);
 
@@ -51,7 +52,7 @@ fn main() -> ! {
         // A request waits while there is no room for its answer, so that none gets lost.
         if usb.is_empty() {
             if let Some(request) = usb.request() {
-                app.usb_request(&request);
+                app.usb_request(&request, &mut files, board::millis());
             }
             if let Some(part) = app.usb_part() {
                 usb.send(&part);

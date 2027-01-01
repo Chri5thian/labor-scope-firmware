@@ -129,6 +129,30 @@ impl Overlay {
         }
     }
 
+    /// Opens a screen for the computer, also instead of a question. False if that has to wait, as
+    /// another one must close first: call it again in the next frame.
+    pub fn open(&mut self, screen: Screen, time: u32) -> bool {
+        if self.current == Screen::Welcome {
+            return false;
+        }
+        self.touch(time);
+        if self.current == Screen::ScreenSaver {
+            self.depth = (self.depth - 1).max(1);
+            return false;
+        }
+        // The factory's computer needs that screen.
+        if self.current != Screen::Factory {
+            self.question = None;
+            self.go(screen);
+        }
+        true
+    }
+
+    /// As if someone touched the knob, so that the display is not dimmed.
+    pub fn touch(&mut self, time: u32) {
+        self.active = time;
+    }
+
     pub fn ask(&mut self, question: Question) {
         self.question = Some((question, false));
     }

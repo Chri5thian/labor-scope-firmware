@@ -2,6 +2,8 @@
 //! popup that shows a value while it is being changed. [`Ui`] has the only copy, as in the
 //! original. Times are in milliseconds.
 
+pub use scope_protocol::Screen;
+
 use core::ops::RangeInclusive;
 
 use crate::{
@@ -221,23 +223,6 @@ pub enum Event {
     Turn(i32),
     Click,
     LongPress,
-}
-
-/// The original's screens, with its numbers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Screen {
-    Welcome = 1,
-    Scope = 2,
-    Lissajous = 3,
-    Spectrum = 4,
-    Voltmeter = 5,
-    Tuner = 6,
-    State = 7,
-    Settings = 8,
-    Menu = 9,
-    Calibration = 10,
-    ScreenSaver = 11,
-    Factory = 12,
 }
 
 /// Turns a setting of 0 to `last`, with the original's 8-bit arithmetic.

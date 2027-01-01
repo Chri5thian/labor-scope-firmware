@@ -42,10 +42,16 @@ impl MainMenu {
         self.angle.now = self.angle.target;
     }
 
-    /// Points at the measuring screen that a saved state opens.
+    /// Points at the screen that a saved state or the computer opens.
     pub fn open(&mut self, screen: Screen) {
         if let Some(i) = ENTRIES.iter().position(|entry| entry.0 == screen) {
             self.selected = i as u8;
+            self.opened(screen);
+        }
+    }
+
+    fn opened(&mut self, screen: Screen) {
+        if !matches!(screen, Screen::State | Screen::Settings) {
             self.last = screen;
         }
     }
@@ -63,9 +69,7 @@ impl MainMenu {
             }
             Event::Click => {
                 let screen = ENTRIES[self.selected as usize].0;
-                if !matches!(screen, Screen::State | Screen::Settings) {
-                    self.last = screen;
-                }
+                self.opened(screen);
                 Some(screen)
             }
             Event::LongPress => None,

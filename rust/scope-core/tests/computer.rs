@@ -100,7 +100,8 @@ impl Write for Usb {
         if scope.sent >= scope.last {
             return Err(io::Error::other("Unplugged."));
         }
-        scope.app.usb_request(bytes.try_into().unwrap());
+        let time = 2700 + scope.now / 48;
+        scope.app.usb_request(bytes.try_into().unwrap(), &mut NoFiles, time);
         let part = scope.app.usb_part();
         scope.out.extend(part.into_iter().flatten());
         let samples = scope.speed;

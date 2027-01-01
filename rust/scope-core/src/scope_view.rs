@@ -8,6 +8,7 @@ use crate::{
     assets::{ARROW, SMALL, TITLE},
     canvas::{Align, Canvas, Rotation},
     fma, label,
+    lissajous::AXES,
     menu::{Event, PopupStyle, Screen, Ui, step, step_wide},
     scope::{Edge, Extremes, MAX_WIDTH, Mode, Range, Scope, Stats, TIME_STEPS, TimeBase, Trigger},
     text::Label,
@@ -58,7 +59,8 @@ const ITEMS: [(Item, &str, &str); 15] = [
 ];
 
 /// Two channels to show together.
-pub(crate) const PAIRS: [(&str, [u8; 2]); 3] = [("1+2", [0, 1]), ("1+3", [0, 2]), ("2+3", [1, 2])];
+pub(crate) const PAIRS: [(&str, [u8; 2]); 3] =
+    [("1+2", AXES[0]), ("1+3", AXES[1]), ("2+3", AXES[2])];
 pub(crate) const GRIDS: [&str; 4] = ["Off", "Cross", "Dots", "On"];
 const MODES: [Mode; 3] = [Mode::Auto, Mode::Normal, Mode::Single];
 const EDGES: [Edge; 3] = [Edge::Rising, Edge::Falling, Edge::Both];
@@ -249,6 +251,8 @@ impl ScopeView {
             Setting::Range(ch) => range(ch).gain as i16,
             Setting::Offset(ch) => range(ch).offset_mv,
             Setting::Coupling(ch) => ac[ch as usize] as i16,
+            // Of the other screens.
+            _ => 0,
         }
     }
 
@@ -293,6 +297,7 @@ impl ScopeView {
             }
             Setting::Offset(ch) => scope.channels[ch as usize].range.offset_mv = mv,
             Setting::Coupling(ch) => ac[ch as usize] = value != 0,
+            _ => {}
         }
     }
 

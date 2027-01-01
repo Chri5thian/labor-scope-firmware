@@ -197,6 +197,7 @@ fn stepped(settings: &Settings, setting: Setting, up: bool) -> i16 {
         Setting::Channel | Setting::Source | Setting::Mode | Setting::Edge => around(3),
         Setting::Show | Setting::Grid => around(4),
         Setting::Measure => around(5),
+        _ => now,
     }
 }
 

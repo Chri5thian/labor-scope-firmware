@@ -1,48 +1,20 @@
 //! The tuner screen: nearest note, how far off it is, and the frequency.
 
+pub use crate::tuner::{ln, note};
 use crate::{
     CHANNELS,
     assets::{ARROW, MARKER, SMALL, TINY, TITLE},
     canvas::{Align, Canvas, Rect, Rotation},
-    fma, label,
+    label,
     menu::{Event, PopupStyle, Screen, Ui, step},
     scope_view::draw_item,
-    tuner::Tuner,
+    tuner::{NOTES, Reading, SHARPS, Tuner},
 };
-
-const NOTES: &[u8; 12] = b"CCDDEFFGGAAB";
-const SHARPS: [bool; 12] =
-    [false, true, false, true, false, false, true, false, true, false, true, false];
 
 /// Every ten cents of the dial, seen from its middle: right, down, and how far the two small
 /// dots beside it are raised.
 const DIAL: [(i16, i16, i16, i16); 5] =
     [(12, 0, 0, 0), (24, 2, 0, 1), (36, 5, 1, 2), (48, 9, 1, 2), (60, 17, 3, 5)];
-
-/// What the screen says about a frequency.
-struct Reading {
-    octave: i8,
-    semitone: usize,
-    /// -50 to 50.
-    cents: i32,
-}
-
-impl Reading {
-    fn new(frequency: f32) -> Self {
-        // A half semitone up, so that a note is the middle of its range.
-        let octaves = note(frequency) + 1.0 / 24.0;
-        let whole = octaves as i32;
-        let octave = whole.saturating_sub((whole as f32 > octaves) as i32) as i8;
-        let semitones = (octaves - octave as f32) * 12.0;
-        let part = semitones - semitones as i32 as f32;
-        Self {
-            octave,
-            // Only an infinite frequency gets past the table. The original reads on there.
-            semitone: (semitones as usize).min(NOTES.len() - 1),
-            cents: fma(part, 100.0, -50.0) as i32,
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct TunerView {
@@ -170,67 +142,4 @@ fn draw_dial(c: &mut Canvas, cents: i32) {
     let between =
         |from: i16, to: i16| (part * (to - from) as f32 / 10.0 + from as f32) as i32 as i16;
     c.line(between(from.0, to.0), between(from.1, to.1), 64, 47, true);
-}
-
-/// Octaves above C0, so 4.75 for the 440 Hz of A4. No signal gives 0.
-pub fn note(frequency: f32) -> f32 {
-    const LN_440: f32 = f32::from_bits(0x40c2_c6dc);
-    if frequency > 0.0 { (ln(frequency) - LN_440) / core::f32::consts::LN_2 + 4.75 } else { 0.0 }
-}
-
-/// Natural logarithm of a positive number, with exactly the rounding errors of the original.
-///
-/// The number is `1.x * 2^k`. A table has factors `f` that bring `1.x` close to 1, and
-/// `-ln(f)`. The rest is a series: `ln(1 + r) = r - r^2/2 + r^3/3 - r^4/4`.
-pub fn ln(x: f32) -> f32 {
-    /// Factor in 1/2^8, and the bits of minus its logarithm.
-    const TABLE: [(u32, u32); 25] = [
-        (0x155, 0xbe92_cb01),
-        (0x148, 0xbe7d_c8c3),
-        (0x13b, 0xbe54_5f68),
-        (0x12f, 0xbe2c_99c7),
-        (0x125, 0xbe0a_3c2c),
-        (0x11a, 0xbdc6_1a2f),
-        (0x111, 0xbd83_acc2),
-        (0x108, 0xbcfc_14d8),
-        (0x100, 0x0000_0000),
-        (0x0f8, 0x3d02_0aec),
-        (0x0f1, 0x3d77_518e),
-        (0x0ea, 0x3db8_0698),
-        (0x0e4, 0x3ded_393b),
-        (0x0dd, 0x3e16_8b08),
-        (0x0d8, 0x3e2d_fa03),
-        (0x0d2, 0x3e4a_d2d7),
-        (0x0cd, 0x3e63_7fde),
-        (0x0c8, 0x3e7c_c8e3),
-        (0x0c3, 0x3e8b_5ae6),
-        (0x0bf, 0x3e95_f784),
-        (0x0ba, 0x3ea3_8c6e),
-        (0x0b6, 0x3eae_adef),
-        (0x0b2, 0x3eba_0ec4),
-        (0x0ae, 0x3ec5_b1cd),
-        (0x0ab, 0x3ece_995f),
-    ];
-    /// `ln(2) * 2^31`
-    const LN_2: i64 = 0x58b9_0bfc;
-
-    let bits = x.to_bits();
-    let exponent = (bits >> 23) as i32;
-    if exponent == 0 {
-        return f32::NEG_INFINITY;
-    }
-    if exponent >= 0xff {
-        return if x == f32::INFINITY { x } else { f32::NAN };
-    }
-    // From 0.75 up to 1.5, in 1/2^24.
-    let low = bits >> 22 & 1 == 0;
-    let mantissa = (bits & 0x7f_ffff | 0x80_0000) << low as u32;
-    let (factor, log) = TABLE[(mantissa as usize >> 16).wrapping_sub(0xbc) >> 3];
-    // The product is close to 2^32. Without that bit it is the signed rest.
-    let r = mantissa.wrapping_mul(factor) as i32 as f32 / (1u64 << 32) as f32;
-    let r2 = r * r;
-    let series = r - (r2 * 0.5 - (r * r2 * (1.0 / 3.0) - r2 * r2 * 0.25));
-    let k = (exponent - 0x7e - low as i32) << 23;
-    let power = ((k as i64 * LN_2 + (1 << 31)) >> 32) as i32 as f32 / (1 << 22) as f32;
-    f32::from_bits(log) + series + power
 }

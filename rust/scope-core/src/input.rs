@@ -1,5 +1,7 @@
 //! From raw ADC values to calibrated, optionally AC-coupled millivolts.
 
+pub use scope_meters::AcCoupling;
+
 use crate::{CHANNELS, Frame};
 
 /// ADC zero point and the two slopes (mV per ADC step) on either side of it.
@@ -50,26 +52,6 @@ impl Calibration {
         let x = mean - self.offset as f32;
         let gain = if x < 0.0 { self.gain_below } else { self.gain_above };
         (x * gain) as i32 as i16
-    }
-}
-
-/// Software AC coupling: a one-pole high-pass filter.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct AcCoupling {
-    pub last_in: i32,
-    pub last_out: i32,
-}
-
-impl AcCoupling {
-    const DECAY: f32 = 0.9995;
-
-    #[inline]
-    pub fn step(&mut self, x: i16) -> i16 {
-        let x = x as i32;
-        self.last_out =
-            ((self.last_out as f32 * Self::DECAY) as i32).wrapping_add(x - self.last_in);
-        self.last_in = x;
-        self.last_out as i16
     }
 }
 

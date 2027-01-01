@@ -11,7 +11,9 @@
 //! event (all with the same time), [`App::frame`] if the last one is more than 10 ms ago, and
 //! [`App::serial`] for the bytes that came in, at most 255.
 
-use scope_protocol::{Picture, Request as UsbRequest, Setting, Settings as UsbSettings};
+use scope_protocol::{
+    Device, Picture, Request as UsbRequest, STATES, Setting, Settings as UsbSettings,
+};
 
 use crate::{
     CHANNELS, SAMPLE_RATE,
@@ -28,7 +30,7 @@ use crate::{
     scope_view::{Columns, PART, PARTS, ScopeView, part},
     screen_saver::ScreenSaver,
     screens::{StateView, after_welcome, factory, welcome},
-    settings::{Settings, SettingsView},
+    settings::{Settings, SettingsView, VERSION},
     spectrum::Spectrum,
     spectrum_view::SpectrumView,
     stream::Stream,
@@ -41,7 +43,7 @@ use crate::{
 const SETTINGS: &str = "settings";
 const CALIBRATION: [&str; CHANNELS] = ["calib_0", "calib_1", "calib_2"];
 const FACTORY: [&str; CHANNELS] = ["factory_0", "factory_1", "factory_2"];
-const STATE: [&str; 8] =
+const STATE: [&str; STATES as usize] =
     ["state_0", "state_1", "state_2", "state_3", "state_4", "state_5", "state_6", "state_7"];
 
 /// The file system. The original stops sampling during each of these once it runs, except for the
@@ -151,6 +153,14 @@ pub struct App {
     asked_samples: bool,
     /// The recording of the computer.
     pub stream: Stream,
+    /// The computer only looks at the samples, so some may be missing.
+    watched: bool,
+    /// The screen that the computer wants to see.
+    to_open: Option<Screen>,
+    /// When the computer last changed the settings that are in a file, if they are not saved yet.
+    unsaved: Option<u32>,
+    /// See [`Device::states`].
+    states: u8,
 
     serial: Serial,
     /// Measured by the factory's test computer.
@@ -194,6 +204,10 @@ impl App {
             asked_settings: false,
             asked_samples: false,
             stream: Stream::new(),
+            watched: false,
+            to_open: None,
+            unsaved: None,
+            states: 0,
             serial: Serial::Start,
             points: [[Point { adc: 0.0, mv: 0 }; POINTS]; CHANNELS],
         }
@@ -223,6 +237,15 @@ impl App {
             self.input.calibration[ch] = get_calibration(file);
         }
         self.averager.window = (SAMPLE_RATE / 2) as u16;
+    }
+
+    /// Looks which states hold something, for the computer. The original does not do this.
+    pub fn find_states(&mut self, files: &mut impl Files) {
+        for (slot, name) in STATE.iter().enumerate() {
+            let mut start = [0; 4];
+            let found = files.read(name, &mut start) && start == STATE_LAYOUT.to_le_bytes();
+            self.states |= (found as u8) << slot;
+        }
     }
 
     /// Takes one ADC value per channel, 48000 times a second.
@@ -293,12 +316,13 @@ impl App {
                 files.write(CALIBRATION[ch], file);
             }
             Some(Request::LoadState(slot)) => {
-                if self.load_state(STATE[slot as usize], files) {
+                if let Some(screen) = self.load_state(STATE[slot as usize], files) {
+                    self.open_measuring(screen);
                     self.overlay.show("Loaded", 1000, time);
                 }
             }
             Some(Request::SaveState(slot)) => {
-                if files.write(STATE[slot as usize], &self.state_file()) {
+                if self.save_state(slot, files) {
                     self.open_measuring(self.menu.last);
                 }
                 // The original says so even if it did not work.
@@ -312,7 +336,16 @@ impl App {
         self.ui.update(time);
         self.menu.update(time);
         self.settings_view.update(time);
+        if self.to_open.is_some_and(|screen| self.overlay.open(screen, time)) {
+            self.to_open = None;
+        }
         let mut leds = self.change_screens(files, time);
+        // Not for every step of a knob. A recording must not miss samples for it.
+        let quiet = !self.stream.is_on() || self.watched;
+        if quiet && self.unsaved.is_some_and(|since| time.wrapping_sub(since) > 2000) {
+            self.unsaved = None;
+            save_settings(&self.settings, files);
+        }
 
         let (c, ui, ac) = (&mut self.canvas, &mut self.ui, &self.input.ac);
         c.clear();
@@ -374,11 +407,8 @@ impl App {
             }
             Change::Enter(Screen::Calibration) => self.calibration_view.enter(&mut self.averager),
             Change::Leave(Screen::Settings) => {
-                let mut old = [0; 12];
-                let new = self.settings.to_bytes();
-                if !files.read(SETTINGS, &mut old) || old != new {
-                    files.write(SETTINGS, &new);
-                }
+                self.unsaved = None;
+                save_settings(&self.settings, files);
             }
             Change::Enter(Screen::Settings | Screen::ScreenSaver | Screen::Factory)
             | Change::Leave(_) => {}
@@ -408,11 +438,18 @@ impl App {
         file
     }
 
-    fn load_state(&mut self, name: &str, files: &mut impl Files) -> bool {
+    fn save_state(&mut self, slot: u8, files: &mut impl Files) -> bool {
+        let saved = files.write(STATE[slot as usize], &self.state_file());
+        self.states = self.states & !(1 << slot) | (saved as u8) << slot;
+        saved
+    }
+
+    /// Takes the settings, and gives the screen that goes with them.
+    fn load_state(&mut self, name: &str, files: &mut impl Files) -> Option<Screen> {
         // The original does not check the length and reads past the end of a short file.
         let mut file = [0; 100];
         if !files.read(name, &mut file) || file[..4] != STATE_LAYOUT.to_le_bytes() {
-            return false;
+            return None;
         }
         let ac = &mut self.input.ac;
         // INFALLIBLE: the ranges have the lengths of the parts.
@@ -422,12 +459,79 @@ impl App {
         self.voltmeter_view.restore([file[96], file[97]]);
         self.tuner_view.restore([file[98]]);
         // The original jumps to a random address if this is not the number of a screen.
-        self.open_measuring(MEASURING[file[4].clamp(2, 6) as usize - 2]);
-        true
+        Some(MEASURING[file[4].clamp(2, 6) as usize - 2])
+    }
+
+    /// A setting for the computer.
+    fn setting(&self, setting: Setting) -> i16 {
+        use Setting::*;
+        match setting {
+            Screen => self.to_open.unwrap_or(self.overlay.current()) as i16,
+            LissajousRun | LissajousTime | LissajousChannel | LissajousAxes | LissajousDraw
+            | LissajousGrid | LissajousRange(_) | LissajousOffset(_) => {
+                self.lissajous_view.setting(setting, &self.lissajous)
+            }
+            SpectrumRun | SpectrumChannel | SpectrumScale | SpectrumTop | SpectrumFrequency
+            | SpectrumMax | SpectrumBlock | SpectrumGrid | SpectrumCursor => {
+                self.spectrum_view.setting(setting, &self.spectrum)
+            }
+            VoltmeterChannel => self.voltmeter_view.channel as i16,
+            VoltmeterMode => self.voltmeter_view.rms as i16,
+            TunerChannel => self.tuner_view.channel as i16,
+            _ => self
+                .settings
+                .setting(setting)
+                .unwrap_or_else(|| self.scope_view.setting(setting, &self.scope, &self.input.ac)),
+        }
+    }
+
+    /// Opens a screen for the computer, in the next frames.
+    fn open(&mut self, screen: Screen) {
+        self.menu.open(screen);
+        self.to_open = Some(screen);
+    }
+
+    /// Does what turning the knob until `value` would do, on any screen.
+    fn change(&mut self, setting: Setting, value: i16, time: u32) {
+        use Setting::*;
+        let channel = value.clamp(0, CHANNELS as i16 - 1) as u8;
+        match setting {
+            Screen => {
+                let known = scope_protocol::Screen::OPEN.into_iter().find(|s| *s as i16 == value);
+                if let Some(screen) = known {
+                    self.open(screen);
+                }
+            }
+            LissajousRun | LissajousTime | LissajousChannel | LissajousAxes | LissajousDraw
+            | LissajousGrid | LissajousRange(_) | LissajousOffset(_) => {
+                self.lissajous_view.set(setting, value, &mut self.lissajous);
+            }
+            SpectrumRun | SpectrumChannel | SpectrumScale | SpectrumTop | SpectrumFrequency
+            | SpectrumMax | SpectrumBlock | SpectrumGrid | SpectrumCursor => {
+                self.spectrum_view.set(setting, value, &mut self.spectrum);
+            }
+            VoltmeterChannel => self.voltmeter_view.channel = channel,
+            VoltmeterMode => self.voltmeter_view.rms = value != 0,
+            TunerChannel => self.tuner_view.channel = channel,
+            Width | Brightness | Dim | ScreenSaver | FineTime | NoTrigger => {
+                let before = self.settings;
+                if setting == Width {
+                    self.settings.set_width(value, &mut self.scope);
+                    self.scope_view.follow_width(&self.scope);
+                } else {
+                    self.settings.set(setting, value, &mut self.scope);
+                    self.overlay.touch(time);
+                }
+                if self.settings != before {
+                    self.unsaved = Some(time);
+                }
+            }
+            _ => self.scope_view.set(setting, value, &mut self.scope, &mut self.input.ac),
+        }
     }
 
     /// Takes a request of the computer. The original only knows the first two.
-    pub fn usb_request(&mut self, request: &[u8; 8]) {
+    pub fn usb_request(&mut self, request: &[u8; 8], files: &mut impl Files, time: u32) {
         match UsbRequest::from_bytes(request) {
             Some(UsbRequest::FirstPart) => {
                 (self.asked, self.part, self.holds) = (true, 0, false);
@@ -443,15 +547,28 @@ impl App {
             Some(UsbRequest::Change(setting, value)) => {
                 // A finished screen still belongs to the old settings.
                 self.update();
-                if setting == Setting::Width {
-                    self.settings.set_width(value, &mut self.scope);
-                    self.scope_view.follow_width(&self.scope);
-                } else {
-                    self.scope_view.set(setting, value, &mut self.scope, &mut self.input.ac);
+                self.change(setting, value, time);
+                self.asked_settings = true;
+            }
+            Some(UsbRequest::LoadState(slot)) => {
+                self.update();
+                if let Some(screen) = self.load_state(STATE[slot as usize], files) {
+                    self.open(screen);
+                    self.overlay.show("Loaded", 1000, time);
                 }
                 self.asked_settings = true;
             }
-            Some(UsbRequest::Record) => {
+            Some(UsbRequest::SaveState(slot)) => {
+                let saved = self.save_state(slot, files);
+                self.overlay.show(if saved { "Saved" } else { "Not saved" }, 1000, time);
+                self.asked_settings = true;
+            }
+            Some(UsbRequest::ResetVoltmeter) => {
+                self.voltmeter.reset = true;
+                self.asked_settings = true;
+            }
+            Some(record @ (UsbRequest::Record | UsbRequest::Watch)) => {
+                self.watched = record == UsbRequest::Watch;
                 self.stream.begin();
                 self.asked_samples = true;
             }
@@ -467,10 +584,10 @@ impl App {
     /// the last part gets no answer.
     pub fn usb_part(&mut self) -> Option<[u8; PART]> {
         if core::mem::take(&mut self.asked_settings) {
-            let value = |setting| self.scope_view.setting(setting, &self.scope, &self.input.ac);
             // A new picture can have come in since it was held.
             let picture = self.held_picture.take().unwrap_or(self.scope_view.picture());
-            return Some(UsbSettings::new(value, picture).to_bytes());
+            let device = Device { states: self.states, board: self.board, version: VERSION };
+            return Some(UsbSettings::new(|s| self.setting(s), picture, device).to_bytes());
         }
         if core::mem::take(&mut self.asked_samples) {
             return Some(self.stream.take().to_bytes());
@@ -549,6 +666,15 @@ impl App {
 impl Default for App {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Writes the settings if the file has others.
+fn save_settings(settings: &Settings, files: &mut impl Files) {
+    let mut old = [0; 12];
+    let new = settings.to_bytes();
+    if !files.read(SETTINGS, &mut old) || old != new {
+        files.write(SETTINGS, &new);
     }
 }
 

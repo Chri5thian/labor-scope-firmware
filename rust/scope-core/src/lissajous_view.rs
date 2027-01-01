@@ -1,20 +1,18 @@
 //! The X/Y (Lissajous) screen: one channel against another, and its settings.
 
+use scope_protocol::Setting;
+
 use crate::{
-    CHANNELS, GAINS, SAMPLE_RATE,
+    CHANNELS, GAINS,
     canvas::Canvas,
     label,
-    lissajous::{LENGTH, Lissajous},
+    lissajous::{self, LENGTH, Lissajous, MAX_SPAN, POINTS},
     menu::{Event, PopupStyle, Screen, Ui, step},
     scope::Range,
     scope_view::{GRIDS, PAIRS, draw_item, range_text},
     text::Label,
 };
 
-/// Points per turn of the time setting. Also the fewest that are shown.
-const POINTS: i32 = 500;
-/// The longest time shows every point, and averages this many samples plus one per point.
-const MAX_SPAN: i16 = 31;
 /// While running, the drawing starts this many points late, so that new ones do not show.
 const MARGIN: usize = 8;
 
@@ -116,6 +114,43 @@ impl LissajousView {
         }
     }
 
+    /// A setting for the computer, 0 if it is of another screen.
+    pub fn setting(&self, setting: Setting, engine: &Lissajous) -> i16 {
+        match setting {
+            Setting::LissajousRun => engine.running as i16,
+            Setting::LissajousTime => lissajous::time(self.count, engine.span) as i16,
+            Setting::LissajousChannel => self.channel as i16,
+            Setting::LissajousAxes => self.axes as i16,
+            Setting::LissajousDraw => self.lines as i16,
+            Setting::LissajousGrid => self.grid as i16,
+            Setting::LissajousRange(ch) => engine.ranges[ch as usize].gain as i16,
+            Setting::LissajousOffset(ch) => engine.ranges[ch as usize].offset_mv,
+            _ => 0,
+        }
+    }
+
+    /// Takes the nearest value that the menu can reach, and for the time the next longer one.
+    pub fn set(&mut self, setting: Setting, value: i16, engine: &mut Lissajous) {
+        let up_to = |last: usize| value.clamp(0, last as i16) as u8;
+        match setting {
+            Setting::LissajousRun => engine.running = value != 0,
+            Setting::LissajousTime => {
+                (self.count, engine.span) = lissajous::points_for(value);
+            }
+            Setting::LissajousChannel => self.channel = up_to(CHANNELS - 1),
+            Setting::LissajousAxes => self.axes = up_to(PAIRS.len() - 1),
+            Setting::LissajousDraw => self.lines = value != 0,
+            Setting::LissajousGrid => self.grid = up_to(GRIDS.len() - 1),
+            Setting::LissajousRange(ch) => {
+                engine.ranges[ch as usize].gain = up_to(GAINS.len() - 1);
+            }
+            Setting::LissajousOffset(ch) => {
+                engine.ranges[ch as usize].offset_mv = value.clamp(-20_000, 20_000);
+            }
+            _ => {}
+        }
+    }
+
     /// More time means more points first, and once all are in use more samples per point.
     fn change_time(&mut self, steps: i16, span: &mut u32) {
         let mut count = self.count as i32;
@@ -186,7 +221,7 @@ impl LissajousView {
             Item::Run => label!("{}", if engine.running { "Running" } else { "Stopped" }),
             Item::Channel => label!("{}", ch + 1),
             Item::Time => {
-                label!("{} ms", (engine.span + 1) * self.count as u32 * 1000 / SAMPLE_RATE)
+                label!("{} ms", lissajous::time(self.count, engine.span))
             }
             Item::Range => range_text(engine.ranges[ch].gain),
             Item::Offset => label!("{:.2} V", engine.ranges[ch].offset_mv as f32 / 1000.0),
