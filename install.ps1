@@ -9,6 +9,10 @@
     $from = if ($env:LABOR_SCOPE_VERSION) { "$releases/download/$env:LABOR_SCOPE_VERSION" } else { "$releases/latest/download" }
     # Only for the test of this file.
     if ($env:LABOR_SCOPE_FROM) { $from = $env:LABOR_SCOPE_FROM }
+    # The setup would close it, in the middle of a recording too.
+    if (Get-Process labor-scope -ErrorAction SilentlyContinue | Where-Object Path -Like '*\Labor Scope\*') {
+        throw 'Labor Scope is running. Close it first, and the AI assistants that use it.'
+    }
     $new = Join-Path ([IO.Path]::GetTempPath()) "labor-scope-$([guid]::NewGuid())"
     $null = New-Item -ItemType Directory $new
     try {

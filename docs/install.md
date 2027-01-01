@@ -59,7 +59,8 @@ sudo apt install ./labor-scope-linux-x64.deb
 It needs Ubuntu 22.04, Debian 12 or newer. It puts Labor Scope in the menu, and lets you open the port of the
 Scope without more settings. To remove it: `sudo apt remove labor-scope`.
 
-On any Linux, for you only and without `sudo`:
+On another Linux, or for you only and without `sudo`. This needs glibc 2.35, so a system from 2022 or newer, and
+not Alpine:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.sh | sh
@@ -121,7 +122,8 @@ How to use it is in its [own documentation](../rust/labor-scope-python/README.md
 ## About the one-line commands
 
 They download the newest release from GitHub, check its checksum, and install it. Nothing is installed if the
-checksum is wrong. Run them again to update. You can read them first:
+checksum is wrong. Run them again to update. On Windows, close Labor Scope first, and AI assistants that use
+it. You can read them first:
 [install.sh](../install.sh) and [install.ps1](../install.ps1). For another version or folder:
 
 ```sh
