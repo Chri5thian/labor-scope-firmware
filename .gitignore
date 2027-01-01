@@ -11,6 +11,11 @@ target/
 *.uf2
 *.bin
 
+# Made for the Python package
+/rust/labor-scope-python/LICENSE
+/rust/labor-scope-python/LICENSES-OF-LIBRARIES.txt
+/rust/labor-scope-python/dist/
+
 # Downloaded tools
 /picotool/
 /picotool-*.zip

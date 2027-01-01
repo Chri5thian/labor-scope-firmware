@@ -10,6 +10,10 @@ license = "MIT"
 requires-python = ">=3.10"
 dependencies = ["numpy>=2"]
 
+[project.urls]
+Documentation = "https://github.com/Chri5thian/labor-scope-firmware/blob/main/docs/python.md"
+Source = "https://github.com/Chri5thian/labor-scope-firmware"
+
 [dependency-groups]
 dev = ["maturin>=1.17,<2", "pytest>=9", "ruff>=0.17"]
 

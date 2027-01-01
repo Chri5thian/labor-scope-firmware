@@ -86,7 +86,8 @@ The library `labor_scope` is a package of its own. It does not need the program,
 
    **From here on, where it just says `python`, type `.venv\Scripts\python` on Windows and `.venv/bin/python` on macOS
    and Linux.**
-3. **Install the library**, in one of the two ways below. Both also install numpy, which it needs.
+3. **Install the library:** `python -m pip install labor-scope`. This works from the first release on. Before that, and on
+   a Mac with Intel, take one of the two ways below. All of them also install numpy, which it needs.
 4. **See whether it works**, without a Scope:
 
    ```sh
@@ -109,15 +110,15 @@ another one:
 |---|---|
 | Windows | `labor_scope-2.0.0-cp310-abi3-win_amd64.whl` |
 | macOS with Apple silicon | `labor_scope-2.0.0-cp310-abi3-macosx_11_0_arm64.whl` |
-| Linux x64 | `labor_scope-2.0.0-cp310-abi3-linux_x86_64.whl` |
-| Linux arm64 | `labor_scope-2.0.0-cp310-abi3-linux_aarch64.whl` |
+| Linux x64 | `labor_scope-2.0.0-cp310-abi3-manylinux_2_34_x86_64.whl` |
+| Linux arm64 | `labor_scope-2.0.0-cp310-abi3-manylinux_2_34_aarch64.whl` |
 
 ```sh
 python -m pip install labor_scope-2.0.0-cp310-abi3-win_amd64.whl
 ```
 
-`cp310-abi3` means that it works with Python 3.10 and everything after it. Those for Linux are made on Ubuntu 22.04: for an
-older system, take the source.
+`cp310-abi3` means that it works with Python 3.10 and everything after it. Those for Linux need glibc 2.34,
+such as Ubuntu 22.04 or Debian 12: for an older system, take the source.
 
 **From the source**, for any system, also a Mac with Intel. It takes a few minutes. You need Git, [Rust](https://rustup.rs)
 (if you have it already: `rustup update`) and the build tools of your system:
@@ -136,9 +137,8 @@ python -m pip install "labor-scope @ git+https://github.com/Chri5thian/labor-sco
 If you have the source on your computer already, give its folder instead:
 `python -m pip install path/to/rust/labor-scope-python`.
 
-It is not on PyPI, so do not use `pip install labor-scope`: that would be a package of somebody else, if there is one. To
-get a newer version, install it again with `--force-reinstall` behind `install`. To remove it:
-`python -m pip uninstall labor-scope`.
+To get a newer version: `python -m pip install --upgrade labor-scope`, or with one of the two ways above, install it again
+with `--force-reinstall` behind `install`. To remove it: `python -m pip uninstall labor-scope`.
 
 ## About the one-line commands
 
