@@ -170,7 +170,8 @@ The library `labor_scope` is a package of its own. It does not need the program,
    and Linux.**
 3. **Install the library:** `python -m pip install labor-scope`. This works from the final 2.0 on. Before that, and on
    a Mac with Intel, take one of the two ways below. All of them also install numpy, which it needs.
-   With [uv](https://docs.astral.sh/uv/) you do not need step 2: `uv add labor-scope` in your project.
+   With [uv](https://docs.astral.sh/uv/) you do not need step 2: `uv add labor-scope` in your project. For
+   the beta that line is longer, see below.
 4. **See whether it works**, without a Scope:
 
    ```sh
@@ -202,6 +203,16 @@ python -m pip install labor_scope-2.0.0b1-cp310-abi3-win_amd64.whl
 
 `cp310-abi3` means that it works with Python 3.10 and everything after it. Those for Linux need glibc 2.34,
 such as Ubuntu 22.04 or Debian 12: for an older system, take the source.
+
+**The beta with uv.** Type this in the folder of your project, with the file for your system from the table. This one is for
+Windows:
+
+```sh
+uv add "labor-scope @ https://github.com/Chri5thian/labor-scope-firmware/releases/download/v2.0.0-beta.1/labor_scope-2.0.0b1-cp310-abi3-win_amd64.whl"
+uv run python -c "from labor_scope import Scope; print(Scope(demo=True).read().measure()[0])"
+```
+
+uv remembers that address. So for a newer version first type `uv remove labor-scope`, and then add it again.
 
 **From the source**, for any system, also a Mac with Intel. It takes a few minutes. You need Git, [Rust](https://rustup.rs)
 (if you have it already: `rustup update`) and the build tools of your system:
