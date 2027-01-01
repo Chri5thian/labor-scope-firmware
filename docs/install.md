@@ -146,8 +146,9 @@ GitHub builds all these files with every change. This needs a GitHub account:
    mark.
 2. At the bottom, under Artifacts, take `program-windows-x64`, `program-macos`, `program-linux-x64` or
    `program-linux-arm64`.
-3. Unpack it. For Python there are `python-windows-latest`, `python-macos-latest`, `python-ubuntu-22.04` and
-   `python-ubuntu-22.04-arm`. In the others is the installer, and the program itself in a `.zip` or `.tar.gz`, which also works
+   For Python: `python-windows-latest`, `python-macos-latest`, `python-ubuntu-22.04` or
+   `python-ubuntu-22.04-arm`.
+3. Unpack it. The installer is in it, and the program itself in a `.zip` or `.tar.gz`, which also works
    without installing. On a Mac that one needs this first, in its folder:
    `xattr -d com.apple.quarantine labor-scope`.
 
