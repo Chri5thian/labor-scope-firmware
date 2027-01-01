@@ -730,3 +730,23 @@ fn records_slow_pictures_whole() {
     }
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn the_demo_changes_its_width_as_the_scope_does() {
+    let mut demo = Source::demo();
+    let mut set = |changes: &[(Setting, i16)]| {
+        let settings = demo.change(changes).unwrap();
+        [Setting::Width, Setting::Position, Setting::Scroll].map(|setting| settings.get(setting))
+    };
+    assert_eq!(set(&[(Setting::Position, 100), (Setting::Scroll, 192)]), [512, 100, 192]);
+    for same in [512, 300, 9999] {
+        assert_eq!(set(&[(Setting::Width, same)]), [512, 100, 192], "{same}");
+    }
+    assert_eq!(set(&[(Setting::Width, 128)]), [128, 64, 0]);
+    // The position is in a state, but the width is not.
+    set(&[(Setting::Position, 20)]);
+    demo.save_state(0).unwrap();
+    demo.change(&[(Setting::Position, 90), (Setting::Width, 256)]).unwrap();
+    let back = demo.load_state(0).unwrap();
+    assert_eq!([Setting::Width, Setting::Position].map(|setting| back.get(setting)), [256, 20]);
+}

@@ -290,6 +290,51 @@ mod tests {
         settings
     }
 
+    /// The original misses whole seconds, and never comes back from a period of exactly one.
+    #[test]
+    fn the_tuner_knows_waves_of_more_than_a_second() {
+        let rate = scope_meters::SAMPLE_RATE as f64;
+        let hertz = |tuner: &mut Tuner, wave: &dyn Fn(f64) -> f64, seconds: usize| {
+            for i in 0..seconds * rate as usize {
+                tuner.push([(5000.0 * wave(i as f64 / rate)) as i16; 3]);
+            }
+            tuner.channels[0].frequency
+        };
+        for slow in [0.3, 0.7, 1.0] {
+            let mut tuner = Tuner::new();
+            let square = |t: f64| if (t * slow).fract() < 0.5 { 1.0 } else { -1.0 };
+            let found = hertz(&mut tuner, &square, 40);
+            assert!((found / slow as f32 - 1.0).abs() < 0.01, "{slow}: {found}");
+            let sine = |t: f64| (t * 440.0 * std::f64::consts::TAU).sin();
+            let found = hertz(&mut tuner, &sine, 2);
+            assert!((found - 440.0).abs() < 0.1, "{found}");
+        }
+    }
+
+    /// The original then reads the old block as if it had the new size.
+    #[test]
+    fn a_stopped_spectrum_keeps_its_block() {
+        for (size, next) in [(1024, 4096), (4096, 1024)] {
+            let mut spectrum = Box::<Spectrum>::default();
+            spectrum.set_size(size);
+            spectrum.use_size();
+            let push = |spectrum: &mut Spectrum, hertz: f64| {
+                let wave = |i: usize| (i as f64 * hertz / 48_000.0 * std::f64::consts::TAU).sin();
+                (0..8192).for_each(|i| spectrum.push([(1000.0 * wave(i)) as i16; 3]));
+                spectrum.calculate(0, &mut [0; 128]);
+            };
+            spectrum.stop();
+            push(&mut spectrum, 984.375);
+            spectrum.set_size(next);
+            spectrum.use_size();
+            push(&mut spectrum, 3000.0);
+            assert_eq!((spectrum.peak_frequency(), spectrum.next_size()), (984.0, next));
+            spectrum.run();
+            push(&mut spectrum, 3000.0);
+            assert_eq!(spectrum.peak_frequency(), 3000.0, "{next}");
+        }
+    }
+
     /// 440 Hz of 5 V, 1000 Hz of 2 V around 3 V, and nothing.
     fn signal(seconds: f64) -> Vec<Frame> {
         let wave =

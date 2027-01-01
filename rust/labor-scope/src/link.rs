@@ -16,7 +16,7 @@ use serialport::{SerialPort, SerialPortType};
 
 use crate::{
     settings::{needs_complete, sorted},
-    trace::{BYTES, CHANNELS, COLUMNS, RANGES, SAMPLE_RATE, Setup, Trace},
+    trace::{BYTES, CHANNELS, COLUMNS, RANGES, SAMPLE_RATE, Setup, Trace, WIDTHS},
 };
 
 const VENDOR: u16 = 0x381A;
@@ -574,7 +574,6 @@ impl Demo {
         let (picture, device) = (self.settings.picture, self.settings.device);
         let value = |setting| match setting {
             Setting::Width
-            | Setting::Position
             | Setting::Brightness
             | Setting::Dim
             | Setting::ScreenSaver
@@ -608,9 +607,12 @@ impl Demo {
                 _ => value,
             };
             let width = self.settings.get(Setting::Width);
+            if setting == Setting::Width && (value == width || !WIDTHS.contains(&(value as usize)))
+            {
+                continue;
+            }
             let (low, high) = match setting {
                 Setting::Time => (1, 2000),
-                Setting::Width => (128, COLUMNS as i16),
                 Setting::Channel
                 | Setting::Source
                 | Setting::Mode
@@ -650,6 +652,9 @@ impl Demo {
             self.settings.set(setting, value.clamp(low, high));
             if setting == Setting::Width {
                 self.settings.set(Setting::Position, value / 2);
+                let most = (value - 128) / 2;
+                let scroll = self.settings.get(Setting::Scroll).clamp(-most, most);
+                self.settings.set(Setting::Scroll, scroll);
             }
         }
         self.settings

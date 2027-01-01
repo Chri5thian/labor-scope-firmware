@@ -283,6 +283,12 @@ impl Tape {
         }
         Err(io::Error::new(why.kind(), format!("{why} {}", saved(self.done))))
     }
+
+    /// The same after an error. What was recorded counts, also if the Scope is gone by now.
+    pub fn end(self, result: io::Result<()>) -> io::Result<Taped> {
+        let done = self.finish()?;
+        result.map(|()| done).map_err(|e| io::Error::new(e.kind(), format!("{e} {}", saved(done))))
+    }
 }
 
 fn saved(done: Taped) -> String {
@@ -335,10 +341,8 @@ pub fn tape(
         Ok(())
     };
     let result: io::Result<()> = work();
-    // What was recorded counts, also if the Scope is gone by now.
     source.stop_recording().ok();
-    let done = tape.finish()?;
-    result.map(|()| done).map_err(|e| io::Error::new(e.kind(), format!("{e} {}", saved(done))))
+    tape.end(result)
 }
 
 /// Whether a signal is larger than the Range setting allows.
@@ -441,6 +445,18 @@ fn write_wav(out: &mut impl Write, trace: &Trace, setup: &Setup) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_error_says_what_is_saved() {
+        let path = std::env::temp_dir().join(format!("labor-scope-end-{}.wav", std::process::id()));
+        let mut tape = Tape::create(&path, true).unwrap();
+        tape.add(&Batch { frames: vec![[1000, 0, 0]; 48_048], lost: 0, gap: false }).unwrap();
+        let why = tape.end(Err(io::Error::other("Unplugged."))).unwrap_err();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(why.to_string(), "Unplugged. The first 1.0 seconds are saved.");
+        assert_eq!(bytes[40..44], (48_048 * 12_u32).to_le_bytes());
+    }
 
     /// As after a full disk: old sizes, and half a sample at the end.
     #[test]

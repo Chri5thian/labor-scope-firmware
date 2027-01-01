@@ -124,12 +124,13 @@ impl Take {
         let mut tape = Tape::create(&path, false)?;
         // For a part that starts where samples are missing.
         tape.last = self.timeline().frames().get(part.start).copied().unwrap_or_default();
-        while !part.is_empty() {
+        let mut result = Ok(());
+        while result.is_ok() && !part.is_empty() {
             let batch = next_batch(&self.timeline(), part.clone());
             part.start += batch.lost as usize + batch.frames.len();
-            tape.add(&batch)?;
+            result = tape.add(&batch);
         }
-        Ok((path, Done::Samples(tape.finish()?)))
+        Ok((path, Done::Samples(tape.end(result)?)))
     }
 }
 
@@ -195,6 +196,7 @@ pub struct State {
     /// Changes that the Scope has not answered yet.
     wanted: Vec<(Setting, i16)>,
     pub recording: Option<Progress>,
+    /// Empty until the first one.
     pub take: Option<Take>,
     /// None until a screen needed them.
     pub readings: Option<Arc<Readings>>,
@@ -210,7 +212,7 @@ impl State {
             original: false,
             wanted: Vec::new(),
             recording: None,
-            take: None,
+            take: Some(Take { timeline: Arc::default() }),
             readings: None,
         }
     }
@@ -294,10 +296,8 @@ enum Writer {
 }
 
 fn write(mut tape: Tape, batches: Receiver<Batch>) -> io::Result<Taped> {
-    for batch in batches {
-        tape.add(&batch)?;
-    }
-    tape.finish()
+    let result = batches.into_iter().try_for_each(|batch| tape.add(&batch));
+    tape.end(result)
 }
 
 struct Shared {
@@ -487,7 +487,9 @@ impl Shared {
 
         self.work(reader)?;
 
-        let settings = lock(&self.state).settings.filter(Settings::is_complete);
+        // Not those of the Scope before this one, which can have had other firmware.
+        let settings =
+            lock(&self.state).settings.filter(|s| reader.looked.is_some() && s.is_complete());
         if let Some(settings) = settings {
             self.entered(reader, settings.get(Setting::Screen));
         }
@@ -781,6 +783,8 @@ mod tests {
         /// How often the voltmeter was reset.
         resets: usize,
         gone: bool,
+        /// Has the original firmware from now on.
+        original: bool,
     }
 
     #[derive(Clone)]
@@ -803,6 +807,7 @@ mod tests {
                 watching: false,
                 resets: 0,
                 gone: false,
+                original: false,
             })))
         }
 
@@ -843,7 +848,8 @@ mod tests {
         }
 
         fn settings(&mut self) -> io::Result<Option<Settings>> {
-            Ok(Some(lock(&self.0).settings))
+            let inside = lock(&self.0);
+            Ok((!inside.original).then_some(inside.settings))
         }
 
         /// It has no longer Time than 1000.
@@ -890,6 +896,9 @@ mod tests {
 
         fn start_watching(&mut self) -> io::Result<()> {
             let mut inside = lock(&self.0);
+            if inside.original {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
             inside.batches.clear();
             (inside.recording, inside.watching) = (false, true);
             Ok(())
@@ -944,6 +953,20 @@ mod tests {
         lock(&scope.0).gone = false;
         wait_for(&feed, State::connected);
         assert!(lock(&scope.0).changes.is_empty());
+    }
+
+    #[test]
+    fn a_scope_can_come_back_with_the_original_firmware() {
+        let scope = Synced::complete();
+        let feed = scope.feed(LONGEST);
+        feed.watch(true);
+        wait_for(&feed, |_| lock(&scope.0).watching);
+        (lock(&scope.0).gone, lock(&scope.0).original) = (true, true);
+        wait_for(&feed, |state| !state.connected());
+        lock(&scope.0).gone = false;
+        wait_for(&feed, |state| state.connected() && state.original);
+        thread::sleep(Duration::from_millis(50));
+        assert!(feed.state().connected(), "and stays");
     }
 
     #[test]

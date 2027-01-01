@@ -210,13 +210,18 @@ What happens with a wrong value:
 
 - A name or word that does not exist is a `ValueError`, and then nothing changes at all. The text of the error says what you
   can choose from.
-- A number that is too large or too small becomes the nearest one that is possible, without an error:
+- For a setting with a range, a whole number that is too large becomes the largest one that is possible, without an error:
   `scope.set(time=9999)` gives `2000ms`. So look at what `set()` gives back.
+- For a setting with a list of values, another value than those is a `ValueError`. The text says what you can choose.
+- Volts outside -20 to 20, negative numbers where the tables below have none, and numbers above 32767 are a
+  `ValueError`.
+- Another `width` than 128, 256 or 512 changes nothing.
 
 To put everything back after a change, give the old settings back:
 
 ```python
 before = scope.settings
+before.pop("screen")  # it can be the screen saver, which only the Scope itself opens
 scope.set(time=50, show="1+2")
 scope.set(**before)
 ```
@@ -253,7 +258,7 @@ What the Scope shows:
 
 | Name | Values | What it is |
 |---|---|---|
-| `screen` | `scope`, `lissajous`, `spectrum`, `voltmeter`, `tuner`, `state`, `settings`, `menu` | the screen that is open. Setting it opens that screen |
+| `screen` | `scope`, `lissajous`, `spectrum`, `voltmeter`, `tuner`, `state`, `settings`, `menu` | the screen that is open. Setting it opens that screen. It can also be `screensaver`, `welcome`, `calibration` or `factory`, which only the Scope itself opens |
 
 Lissajous:
 

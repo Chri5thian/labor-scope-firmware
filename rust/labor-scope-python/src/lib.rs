@@ -88,7 +88,7 @@ impl Scope {
         mut add: impl FnMut(&Batch) -> io::Result<()> + Send,
     ) -> PyResult<()> {
         while wanted > 0 {
-            let mut batch = self.next(py)?;
+            let Some(mut batch) = self.next(py, || true)? else { break };
             batch.lost = batch.lost.min(wanted);
             batch.frames.truncate((wanted - batch.lost) as usize);
             wanted -= batch.lost + batch.frames.len() as u64;
@@ -97,10 +97,13 @@ impl Scope {
         Ok(())
     }
 
-    /// The next samples of the recording. There is at least one.
-    fn next(&self, py: Python<'_>) -> PyResult<Batch> {
+    /// The next samples of the recording, as long as it `goes_on`. There is at least one.
+    fn next(&self, py: Python<'_>, goes_on: impl Fn() -> bool) -> PyResult<Option<Batch>> {
         let (mut lost, mut gap) = (0, false);
         loop {
+            if !goes_on() {
+                return Ok(None);
+            }
             py.check_signals()?;
             // Gives other threads a turn with the Scope.
             py.detach(|| std::thread::sleep(Duration::from_millis(1)));
@@ -109,7 +112,7 @@ impl Scope {
             lost += batch.lost;
             gap |= batch.gap;
             if !batch.frames.is_empty() {
-                return Ok(Batch { lost, gap, ..batch });
+                return Ok(Some(Batch { lost, gap, ..batch }));
             }
         }
     }
@@ -347,10 +350,11 @@ impl Stream {
     }
 
     fn __next__(&self, py: Python<'_>) -> PyResult<Option<Take>> {
-        if lock(&self.recording).is_none() {
+        // Another thread can close it meanwhile.
+        let goes_on = || lock(&self.recording).is_some();
+        let Some(Batch { frames, lost, gap }) = self.scope.get().next(py, goes_on)? else {
             return Ok(None);
-        }
-        let Batch { frames, lost, gap } = self.scope.get().next(py)?;
+        };
         let mut given = lock(&self.given);
         let (first, before) = *given;
         // The block starts with the missing ones, so that the time stays right.

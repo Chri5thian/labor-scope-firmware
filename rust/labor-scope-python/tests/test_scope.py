@@ -216,6 +216,17 @@ def test_stream(scope):
     scope.record(0.05)
 
 
+def test_close_from_another_thread(scope):
+    """The loop ends, and does not wait for samples that no longer come."""
+    stream = scope.stream()
+    loop = threading.Thread(target=lambda: [None for _ in stream], daemon=True)
+    loop.start()
+    next(stream)
+    stream.close()
+    loop.join(5)
+    assert not loop.is_alive()
+
+
 def test_threads(scope):
     """One records while others read and change, and Python itself goes on."""
     takes, errors = [], []
