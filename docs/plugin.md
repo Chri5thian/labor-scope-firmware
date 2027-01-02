@@ -25,6 +25,8 @@ For more channels at the same time, put the plugin on more tracks. They share th
 **To record it,** make a second audio track that takes the first one as its input, and record there. The sound starts in the
 plugin, so the input of its own track has nothing to record.
 
+**Before you export a song,** record the sound of the Scope like that. An export is faster than real time, and the Scope is not.
+
 **Channel 3 is the audio output of the Labor.** If your speakers play it and a microphone goes into the Labor, it can howl.
 
 ## What it tells
@@ -50,8 +52,7 @@ together: in Bitwig that is under Settings, Plug-ins.
 - **Level:** 10 V is full scale, as in a recording. A signal of 10 V from top to bottom is at -6 dB.
 - **Noise:** the Scope measures in steps of 5 mV, and has 6 to 8 mV of noise itself. That is about 60 dB below full scale: fine
   for samples and lo-fi, but an audio interface is much better. More bits would not help, as the noise is larger than the steps.
-- **Delay:** about 5 ms, and one block of your music program. It gets a little longer by itself if the sound would stop
-  otherwise.
+- **Delay:** about 6 ms, and one block of your music program. It gets longer by itself if the sound would stop otherwise.
 - **Pitch:** right. The plugin follows the clock of the Scope, which makes 48048 samples a second, and works at every sample
   rate.
 - **Steady voltages** such as CV come through on channels 1 and 2, if your music program lets them.

@@ -11,7 +11,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-clack-extensions = { version = "0.2", features = ["audio-ports", "params", "state", "clack-plugin"] }
+clack-extensions = { version = "0.2", features = ["audio-ports", "params", "render", "state", "clack-plugin"] }
 clack-plugin = "0.2"
 labor-scope = { path = "../labor-scope", default-features = false }
 rtrb = "0.4"

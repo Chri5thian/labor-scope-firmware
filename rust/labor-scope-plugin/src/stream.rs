@@ -9,9 +9,12 @@ use rtrb::Consumer;
 /// A longer filter keeps more of the highest tones, and adds half its length to the delay.
 const TAPS: usize = 64;
 const PHASES: usize = 256;
-/// So many samples stay in reserve: 3 ms, and more once that was not enough.
-const RESERVE: f64 = 144.0;
-const MOST_RESERVE: f64 = 960.0;
+/// So many samples stay in reserve: 4 ms, and more once that was not enough, as with a music program
+/// that asks for many blocks at once.
+const RESERVE: f64 = 192.0;
+const MOST_RESERVE: f64 = 4800.0;
+/// With so many more in reserve than needed, the rest is skipped and not played a little faster.
+const TOO_MANY: f64 = 960.0;
 /// How much faster for each sample too many. Slow, so that nobody hears it: one cent is 0.0006.
 const FOLLOW: f64 = 4e-6;
 const MOST_FOLLOW: f64 = 1e-3;
@@ -28,8 +31,6 @@ pub struct Stream {
     /// Samples of the Scope for one of the music program.
     step: f64,
     speed: f64,
-    /// The music program asks for at most this many samples of the Scope at a time.
-    block: f64,
     reserve: f64,
     /// The fewest samples that waited after a block, in the time of `watched`.
     fewest: usize,
@@ -39,7 +40,7 @@ pub struct Stream {
 }
 
 impl Stream {
-    pub fn new(samples: Consumer<Frame>, rate: f64, most_frames: usize) -> Self {
+    pub fn new(samples: Consumer<Frame>, rate: f64) -> Self {
         let step = SAMPLE_RATE / rate;
         Self {
             samples,
@@ -49,7 +50,6 @@ impl Stream {
             place: 0.0,
             step,
             speed: 1.0,
-            block: most_frames as f64 * step,
             reserve: RESERVE,
             fewest: usize::MAX,
             watched: 0,
@@ -60,13 +60,17 @@ impl Stream {
 
     /// Fills both with the next samples. `pick` takes left and right out of the three channels.
     pub fn fill(&mut self, left: &mut [f32], right: &mut [f32], pick: impl Fn(&Frame) -> [i16; 2]) {
-        let wanted = (self.block + self.reserve) as usize;
         let waiting = self.samples.slots();
-        if !self.playing && waiting >= wanted || waiting > 2 * wanted + 2400 {
-            // What is too old would only be a delay that stays.
-            for _ in wanted..waiting {
-                self.samples.pop().ok();
-            }
+        // The oldest half a second, from before the music program stood still.
+        if waiting == self.samples.buffer().capacity() {
+            self.skip(waiting);
+            self.stop();
+        }
+        let wanted = (left.len() as f64 * self.step + self.reserve) as usize;
+        let waiting = self.samples.slots();
+        if !self.playing && waiting >= wanted {
+            // What is too old would only be a delay.
+            self.skip(waiting - wanted);
             self.playing = true;
             (self.fewest, self.watched, self.speed) = (usize::MAX, 0, 1.0);
             self.place = 0.0;
@@ -80,9 +84,8 @@ impl Stream {
     fn next(&mut self, pick: impl Fn(&Frame) -> [i16; 2]) -> [f32; 2] {
         while self.place >= 1.0 {
             let Ok(frame) = self.samples.pop() else {
-                self.playing = false;
+                self.stop();
                 self.reserve = (self.reserve * 1.5).min(MOST_RESERVE);
-                self.last = [[0.0; 2]; 2 * TAPS];
                 return [0.0; 2];
             };
             // 10 V is full scale, as in a recording.
@@ -104,15 +107,36 @@ impl Stream {
         out
     }
 
+    fn stop(&mut self) {
+        self.playing = false;
+        self.watched = 0;
+        self.last = [[0.0; 2]; 2 * TAPS];
+    }
+
+    fn skip(&mut self, count: usize) {
+        for _ in 0..count {
+            self.samples.pop().ok();
+        }
+    }
+
     /// Twice a second: a little faster with too many samples in reserve, or slower with too few.
     fn follow(&mut self, frames: usize) {
+        self.watched += frames;
         if !self.playing {
+            // Nothing for a second: that was the Scope, and not too little reserve.
+            if self.watched as f64 > self.rate {
+                self.reserve = RESERVE;
+            }
             return;
         }
         self.fewest = self.fewest.min(self.samples.slots());
-        self.watched += frames;
         if self.watched as f64 > self.rate / 2.0 {
-            let more = (self.fewest as f64 - self.reserve) * FOLLOW;
+            let mut more = self.fewest as f64 - self.reserve;
+            if more > TOO_MANY {
+                self.skip(more as usize);
+                more = 0.0;
+            }
+            let more = more * FOLLOW;
             self.speed = 1.0 + more.clamp(-MOST_FOLLOW, MOST_FOLLOW);
             (self.fewest, self.watched) = (usize::MAX, 0);
         }
@@ -145,21 +169,23 @@ mod tests {
     use rtrb::RingBuffer;
 
     /// Plays a tone through it in blocks. The Scope's clock is `off` from what it should be, and
-    /// its samples come in groups, `late` seconds late at times.
+    /// its samples come in groups, `late` seconds late at times. The music program asks for `burst`
+    /// blocks right after each other.
     fn play(
         rate: f64,
-        block: usize,
+        (block, burst): (usize, usize),
         off: f64,
         late: f64,
         seconds: f64,
         hertz: f64,
     ) -> Vec<[f32; 2]> {
         let (mut scope, samples) = RingBuffer::new(24_000);
-        let mut stream = Stream::new(samples, rate, block);
+        let mut stream = Stream::new(samples, rate);
         let (mut sent, mut out) = (0, Vec::new());
         let true_rate = SAMPLE_RATE * (1.0 + off);
         for n in 1..=(seconds * rate) as usize / block {
-            let time = (n * block) as f64 / rate - if n % 7 == 3 { late } else { 0.0 };
+            let time = (n.div_ceil(burst) * burst * block) as f64 / rate
+                - if n % 7 == 3 { late } else { 0.0 };
             let due = (time * true_rate / 40.0) as i64 * 40;
             while sent < due {
                 let wave = (sent as f64 * hertz / true_rate * 2.0 * PI).sin() * 5000.0;
@@ -197,7 +223,7 @@ mod tests {
     fn keeps_tones_clean_at_every_rate() {
         for rate in [44_100.0, 48_000.0, 96_000.0] {
             for hertz in [100.0, 1000.0, 15_000.0] {
-                let out = play(rate, 256, 0.0, 0.0, 6.0, hertz);
+                let out = play(rate, (256, 1), 0.0, 0.0, 6.0, hertz);
                 // The speed changes twice a second, so not in all of these.
                 let parts = out[out.len() - rate as usize..].chunks(rate as usize / 10);
                 let parts = parts.map(|part| tone(part, rate, hertz));
@@ -213,7 +239,7 @@ mod tests {
     fn never_stops_with_clocks_that_differ() {
         for block in [64, 441, 1024] {
             for off in [-3e-4, 0.0, 3e-4] {
-                let out = play(48_000.0, block, off, 0.002, 60.0, 200.0);
+                let out = play(48_000.0, (block, 1), off, 0.002, 60.0, 200.0);
                 // The second channel has a steady voltage, so 0 is a hole.
                 let start = out.iter().position(|x| x[1] != 0.0).unwrap();
                 assert!(start < 3 * block + 1500, "{block}: starts after {start}");
@@ -224,18 +250,59 @@ mod tests {
     }
 
     #[test]
-    fn takes_more_reserve_when_the_samples_come_very_late() {
-        let out = play(48_000.0, 128, 0.0, 0.008, 60.0, 200.0);
-        let end = &out[out.len() / 2..];
-        assert!(end.iter().all(|x| (x[1] - 0.1).abs() < 1e-4));
+    fn takes_more_reserve_when_it_must() {
+        // Samples that come very late, and a music program that works ahead.
+        for (blocks, late) in [((128, 1), 0.008), ((64, 32), 0.0), ((512, 8), 0.0)] {
+            let out = play(48_000.0, blocks, 0.0, late, 60.0, 200.0);
+            let end = &out[out.len() / 2..];
+            assert!(end.iter().all(|x| (x[1] - 0.1).abs() < 1e-4), "{blocks:?}");
+        }
+    }
+
+    /// The left side of one block.
+    fn block(stream: &mut Stream) -> [f32; 256] {
+        let (mut left, mut right) = ([0.0; 256], [0.0; 256]);
+        stream.fill(&mut left, &mut right, |frame| [frame[0]; 2]);
+        left
     }
 
     #[test]
     fn does_not_stay_late() {
         let (mut scope, samples) = RingBuffer::new(24_000);
-        let mut stream = Stream::new(samples, 48_000.0, 256);
-        (0..20_000).for_each(|_| scope.push([0; 3]).unwrap());
-        stream.fill(&mut [0.0; 256], &mut [0.0; 256], |frame| [frame[0]; 2]);
-        assert!(stream.samples.slots() < 200);
+        let mut stream = Stream::new(samples, 48_000.0);
+        let mut send = |count, mv| (0..count).for_each(|_| _ = scope.push([mv; 3]));
+        send(20_000, 1000);
+        block(&mut stream);
+        assert!(stream.samples.slots() < 260);
+        // The music program stands still for a moment, and then too much waits.
+        send(5000, 1000);
+        for _ in 0..200 {
+            send(256, 1000);
+            block(&mut stream);
+        }
+        assert!(stream.samples.slots() < 1200, "{}", stream.samples.slots());
+        // And so long that only the oldest samples are left.
+        send(30_000, 1000);
+        block(&mut stream);
+        for _ in 0..5 {
+            send(256, -1000);
+            assert!(block(&mut stream).iter().all(|x| *x <= 0.01));
+        }
+        assert!(stream.playing);
+    }
+
+    #[test]
+    fn forgets_a_cable_that_was_out() {
+        let (mut scope, samples) = RingBuffer::new(24_000);
+        let mut stream = Stream::new(samples, 48_000.0);
+        for _ in 0..5 {
+            for n in 0..400 {
+                if n < 200 {
+                    (0..257).for_each(|_| _ = scope.push([1000; 3]));
+                }
+                block(&mut stream);
+            }
+            assert_eq!(stream.reserve, RESERVE);
+        }
     }
 }

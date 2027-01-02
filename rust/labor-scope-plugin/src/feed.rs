@@ -88,11 +88,12 @@ impl Feed {
             move || {
                 while !shared.stop.load(Relaxed) {
                     let error = run(&shared, &open).err();
-                    shared
-                        .state
-                        .store(error.map_or(State::NotFound, |e| reason(&e)) as u8, Relaxed);
+                    let state = error.map_or(State::NotFound, |e| reason(&e));
+                    shared.state.store(state as u8, Relaxed);
+                    // Each try takes the port for a moment, and another program may want that Scope.
+                    let pause = if state == State::NeedsVersion2 { 10 * RETRY } else { RETRY };
                     if !shared.stop.load(Relaxed) {
-                        thread::park_timeout(RETRY);
+                        thread::park_timeout(pause);
                     }
                 }
             }
@@ -126,6 +127,9 @@ impl Drop for Feed {
 
 fn run(shared: &Shared, open: impl Fn() -> io::Result<Source>) -> io::Result<()> {
     let mut scope = open()?;
+    if shared.stop.load(Relaxed) {
+        return Ok(()); // the next line can take a second
+    }
     scope.start_recording()?;
     shared.state.store(State::Connected as u8, Relaxed);
     while !shared.stop.load(Relaxed) {
@@ -146,7 +150,9 @@ fn reason(error: &io::Error) -> State {
         io::ErrorKind::InvalidInput => State::MoreThanOne,
         io::ErrorKind::Unsupported => State::NeedsVersion2,
         // A port that is in use gives the same error as none.
-        _ if link::find().is_ok_and(|ports| !ports.is_empty()) => State::InUse,
+        io::ErrorKind::NotFound if link::find().is_ok_and(|ports| !ports.is_empty()) => {
+            State::InUse
+        }
         _ => State::NotFound,
     }
 }

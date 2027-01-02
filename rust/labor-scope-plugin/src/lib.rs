@@ -19,6 +19,7 @@ use clack_extensions::{
         HostParams, ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter,
         ParamRescanFlags, PluginAudioProcessorParams, PluginMainThreadParams, PluginParams,
     },
+    render::{PluginRender, PluginRenderImpl, RenderMode},
     state::{PluginState, PluginStateImpl},
 };
 use clack_plugin::{
@@ -87,7 +88,11 @@ impl Plugin for LaborScopeIn {
     type MainThread<'a> = MainThread<'a>;
 
     fn declare_extensions(builder: &mut PluginExtensions<Self>, _: Option<&Shared>) {
-        builder.register::<PluginAudioPorts>().register::<PluginParams>().register::<PluginState>();
+        builder
+            .register::<PluginAudioPorts>()
+            .register::<PluginParams>()
+            .register::<PluginRender>()
+            .register::<PluginState>();
     }
 }
 
@@ -123,7 +128,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, MainThread<'a>> for Processor<'a> {
         audio: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
         let feed = Feed::get()?;
-        let stream = Stream::new(feed.listen(), audio.sample_rate, audio.max_frames_count as usize);
+        let stream = Stream::new(feed.listen(), audio.sample_rate);
         Ok(Self { shared, feed, stream })
     }
 
@@ -230,6 +235,20 @@ impl PluginAudioProcessorParams for Processor<'_> {
 fn texts(id: ClapId) -> impl Iterator<Item = &'static str> {
     let choices = CHOICES.iter().filter(move |_| id == CHANNELS).map(|(text, _)| *text);
     choices.chain(State::ALL.into_iter().filter(move |_| id == STATUS).map(State::text))
+}
+
+/// The Scope cannot play faster for an export.
+impl PluginRenderImpl for MainThread<'_> {
+    fn has_hard_realtime_requirement(&self) -> bool {
+        true
+    }
+
+    fn set(&self, mode: RenderMode) -> Result<(), PluginError> {
+        match mode {
+            RenderMode::Realtime => Ok(()),
+            RenderMode::Offline => Err(PluginError::Message("Only in real time")),
+        }
+    }
 }
 
 /// One byte: the choice.
