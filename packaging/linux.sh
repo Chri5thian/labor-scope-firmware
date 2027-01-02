@@ -15,6 +15,7 @@ trap 'rm -rf "$work"' EXIT
 root=$work/root
 
 install -Dm755 "$files/labor-scope" "$root/usr/bin/labor-scope"
+install -Dm644 "$files/Labor Scope In.clap" "$root/usr/lib/clap/Labor Scope In.clap"
 install -Dm644 "$here/labor-scope.desktop" "$root/usr/share/applications/labor-scope.desktop"
 install -Dm644 "$here/icon.png" "$root/usr/share/icons/hicolor/512x512/apps/labor-scope.png"
 install -Dm644 "$here/70-labor-scope.rules" "$root/usr/lib/udev/rules.d/70-labor-scope.rules"
@@ -86,6 +87,7 @@ $reload
 %files
 %defattr(-,root,root)
 /usr/bin/labor-scope
+"/usr/lib/clap/Labor Scope In.clap"
 /usr/lib/udev/rules.d/70-labor-scope.rules
 /usr/share/applications/labor-scope.desktop
 /usr/share/doc/labor-scope

@@ -30,10 +30,12 @@ OutputBaseFilename=labor-scope-setup
 
 [Tasks]
 Name: desktop; Description: "Put an icon on the desktop"; Flags: unchecked
+Name: plugin; Description: "Install ""Labor Scope In"" for music programs (a CLAP plugin)"
 Name: path; Description: "Let ""labor-scope"" work in a terminal (adds the folder to PATH)"
 
 [Files]
-Source: "{#Files}\*"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Files}\*"; DestDir: "{app}"; Excludes: "*.clap"; Flags: ignoreversion
+Source: "{#Files}\Labor Scope In.clap"; DestDir: "{localappdata}\Programs\Common\CLAP"; Flags: ignoreversion; Tasks: plugin
 Source: "..\rust\labor-scope\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

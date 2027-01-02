@@ -23,13 +23,15 @@ the original firmware, and without a Scope, with made-up signals.
 | Window | See, measure and record the three channels with the mouse | Any. All screens: version 2 | [docs/window.md](docs/window.md) |
 | Terminal view | The same live view in a terminal | Any. Screens, settings and recording: version 2 | [docs/terminal.md](docs/terminal.md) |
 | Command line | One task at a time, also in scripts | Any for pictures. The rest: version 2 | [docs/command-line.md](docs/command-line.md) |
+| Plugin | The channels as sound in a music program such as Bitwig | Version 2 | [docs/plugin.md](docs/plugin.md) |
 | MCP server | Lets an AI assistant measure with the Scope and help with the Labor | Any for pictures. The rest: version 2 | [docs/assistants.md](docs/assistants.md) to connect it, [docs/mcp.md](docs/mcp.md) for what it can do |
 | Python library | Your own measurements in Python | Any for pictures. The rest: version 2 | [docs/python.md](docs/python.md) |
 | Rust packages | Your own measurements and signal processing in Rust | Any for pictures. The rest: version 2 | [docs/rust.md](docs/rust.md) |
 | Firmware version 2 | Lets the computer show and control all screens, and get every sample | It replaces the original | [On the Scope](#on-the-scope) |
 | Firmware version 1 | Stays close to the original | It replaces the original | [Two lines of firmware](#two-lines-of-firmware) |
 
-The first four are one program, `labor-scope`, for Windows, Linux and macOS. The Python library is a
+The window, the terminal view, the command line and the MCP server are one program, `labor-scope`, for Windows, Linux and
+macOS. The plugin comes with it. The Python library is a
 package of its own: [install it here](docs/install.md#python). So are the [Rust packages](docs/rust.md#install).
 
 Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md), also for
@@ -157,6 +159,7 @@ The firmware is not a download, as it holds fonts and pictures of Erica Synths. 
 - `littlefs-rust-core`: the file system, with five faults of the published version repaired.
 - `scope-protocol`: the messages between the Scope and the computer.
 - `labor-scope`: the program for the computer.
+- `labor-scope-plugin`: the plugin for music programs.
 - `labor-scope-python`: the same for Python.
 
 ## On the Scope

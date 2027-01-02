@@ -1,5 +1,5 @@
 Programs for the computer to see, measure and record the three channels of a Labor Scope: a window, a view for the
-terminal, a command line, an MCP server for AI assistants, and a Python library.
+terminal, a command line, an MCP server for AI assistants, a CLAP plugin for music programs, and a Python library.
 
 | System | Download |
 |---|---|

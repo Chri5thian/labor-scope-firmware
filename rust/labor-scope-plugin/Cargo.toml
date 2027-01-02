@@ -1,0 +1,25 @@
+[package]
+name = "labor-scope-plugin"
+version = "2.0.0-beta.1"
+edition = "2024"
+description = "Brings the channels of a Labor Scope into a music program, as a CLAP plugin"
+license = "MIT"
+repository = "https://github.com/Chri5thian/labor-scope-firmware"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+clack-extensions = { version = "0.2", features = ["audio-ports", "params", "state", "clack-plugin"] }
+clack-plugin = "0.2"
+labor-scope = { path = "../labor-scope", default-features = false }
+rtrb = "0.4"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

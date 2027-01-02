@@ -31,7 +31,7 @@ jobs:
         run: shellcheck install.sh packaging/*.sh
       - name: Format
         run: |
-          for crate in scope-protocol scope-meters scope-core scope-firmware labor-scope labor-scope-python usb-test; do
+          for crate in scope-protocol scope-meters scope-core scope-firmware labor-scope labor-scope-plugin labor-scope-python usb-test; do
             (cd "rust/$crate" && cargo fmt --check)
           done
       - name: Messages between Scope and computer
@@ -45,12 +45,12 @@ jobs:
       - name: The tag is the version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          for crate in labor-scope labor-scope-python; do
+          for crate in labor-scope labor-scope-plugin labor-scope-python; do
             # v2.0 is 2.0.0 too, but not 2.0.0-beta.1.
             grep -q "^version = \"${GITHUB_REF_NAME#v}\(\.[0-9]*\)*\"$" "rust/$crate/Cargo.toml"
           done
       - name: Licenses of the libraries
-        run: python3 -I rust/licenses.py rust/labor-scope rust/labor-scope-python > LICENSES-OF-LIBRARIES.txt
+        run: python3 -I rust/licenses.py rust/labor-scope rust/labor-scope-plugin rust/labor-scope-python > LICENSES-OF-LIBRARIES.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: licenses
@@ -79,7 +79,8 @@ jobs:
           path: |
             ~/.cargo/registry
             rust/labor-scope/target
-          key: program-${{ matrix.name }}-${{ hashFiles('rust/labor-scope/Cargo.lock') }}
+            rust/labor-scope-plugin/target
+          key: program-${{ matrix.name }}-${{ hashFiles('rust/labor-scope/Cargo.lock', 'rust/labor-scope-plugin/Cargo.lock') }}
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -88,6 +89,11 @@ jobs:
       - run: cargo test --locked
       # The command line, the terminal view and the MCP server for computers without a screen.
       - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+      - name: The plugin
+        working-directory: rust/labor-scope-plugin
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - name: Build
         env:
           # So that it starts without the Visual C++ runtime.
@@ -97,12 +103,20 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             # One program for both kinds of Mac.
             rustup target add aarch64-apple-darwin x86_64-apple-darwin
-            cargo build --locked --release --target aarch64-apple-darwin --target x86_64-apple-darwin
+            for crate in . ../labor-scope-plugin; do
+              (cd $crate && cargo build --locked --release --target aarch64-apple-darwin --target x86_64-apple-darwin)
+            done
             lipo -create -output dist/labor-scope target/{aarch64,x86_64}-apple-darwin/release/labor-scope
+            lipo -create -output plugin ../labor-scope-plugin/target/{aarch64,x86_64}-apple-darwin/release/liblabor_scope_plugin.dylib
           else
             cargo build --locked --release
             cp target/release/labor-scope$([ "$RUNNER_OS" = Windows ] && echo .exe) dist/
+            (cd ../labor-scope-plugin && cargo build --locked --release)
+            case "$RUNNER_OS" in Windows) built=labor_scope_plugin.dll ;; *) built=liblabor_scope_plugin.so ;; esac
+            cp ../labor-scope-plugin/target/release/$built plugin
           fi
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          sh ../../packaging/plugin.sh plugin "$version" dist
           ./dist/labor-scope measure --demo
           if [ "$RUNNER_OS" = Linux ]; then
             # Without the window, for a Linux without a desktop: that has not all libraries of the window.
@@ -111,12 +125,18 @@ jobs:
             ./dist/labor-scope-terminal measure --demo
           fi
           cp ../../LICENSE dist/
-          "$(command -v python3 || command -v python)" -I ../licenses.py . > dist/LICENSES-OF-LIBRARIES.txt
+          "$(command -v python3 || command -v python)" -I ../licenses.py . ../labor-scope-plugin > dist/LICENSES-OF-LIBRARIES.txt
           if [ "$RUNNER_OS" = Windows ]; then
             (cd dist && 7z a ../labor-scope-${{ matrix.name }}.zip .)
           else
             tar -czf labor-scope-${{ matrix.name }}.tar.gz -C dist .
           fi
+      - name: Load the plugin as a music program does
+        run: |
+          # Newer than its last release, which takes a change to the same value for a fault.
+          cargo install --locked --root validator --git https://github.com/free-audio/clap-validator \
+            --rev 1ca4c22f3214089d8c422a8df096d977adfe7ce7
+          ./validator/bin/clap-validator validate "dist/Labor Scope In.clap"
       - name: Installer
         working-directory: packaging
         env:
@@ -138,6 +158,8 @@ jobs:
           if [ "$RUNNER_OS" != Windows ]; then
             LABOR_SCOPE_FROM="file://$PWD/web" LABOR_SCOPE_DIR="$PWD/installed" sh ../../install.sh
             ./installed/labor-scope measure --demo
+            [ "$RUNNER_OS" = macOS ] && plugins=~/Library/Audio/Plug-Ins/CLAP || plugins=~/.clap
+            ./validator/bin/clap-validator validate "$plugins/Labor Scope In.clap"
             # A file that is not as it should be is refused.
             echo more >> "$(ls web/*.tar.gz)"
             if LABOR_SCOPE_FROM="file://$PWD/web" LABOR_SCOPE_DIR="$PWD/refused" sh ../../install.sh; then exit 1; fi
@@ -146,10 +168,12 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get install -y ./labor-scope-${{ matrix.name }}.deb
             /usr/bin/labor-scope measure --demo
+            test -f "/usr/lib/clap/Labor Scope In.clap"
             sudo apt-get remove -y labor-scope
           elif [ "$RUNNER_OS" = macOS ]; then
             hdiutil attach -quiet -mountpoint dmg labor-scope-macos.dmg
             codesign --verify --strict "dmg/Labor Scope.app"
+            codesign --verify --strict "dmg/Labor Scope In.clap"
             "dmg/Labor Scope.app/Contents/MacOS/labor-scope" measure --demo
             hdiutil detach -quiet dmg
           fi
@@ -169,12 +193,15 @@ jobs:
           $app = "$env:LOCALAPPDATA\Programs\Labor Scope"
           & "$app\labor-scope.exe" measure --demo
           if ($LASTEXITCODE) { throw 'the program failed' }
+          $plugin = "$env:LOCALAPPDATA\Programs\Common\CLAP\Labor Scope In.clap"
+          ./validator/bin/clap-validator.exe validate $plugin
+          if ($LASTEXITCODE) { throw 'the plugin failed' }
           $path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
           if (@($path -eq $app).Count -ne 1) { throw "not once in PATH: $path" }
           Start-Process "$app\unins000.exe" '/VERYSILENT' -Wait
           Start-Sleep 3
           if ([Environment]::GetEnvironmentVariable('Path', 'User').Trim(';') -ne "$before".Trim(';')) { throw 'PATH is not as before' }
-          if (Test-Path "$app\labor-scope.exe") { throw 'still there' }
+          if ((Test-Path "$app\labor-scope.exe") -or (Test-Path $plugin)) { throw 'still there' }
           Stop-Process $server.Id
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

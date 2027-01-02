@@ -12,6 +12,7 @@
 - [The window](window.md)
 - [The terminal view](terminal.md)
 - [The command line](command-line.md)
+- [The plugin for music programs](plugin.md)
 - [Connect an AI assistant](assistants.md)
 - [The MCP server](mcp.md)
 

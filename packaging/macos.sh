@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes a .dmg with the program: macos.sh <folder> <version> <file.dmg>
+# Makes a .dmg with the program and the plugin: macos.sh <folder> <version> <file.dmg>
 set -eu
 files=$1 version=$2 out=$3
 here=$(dirname "$0")
@@ -31,4 +31,5 @@ plutil -lint "$app/Info.plist"
 # Not a signature that macOS trusts, but without any an Apple silicon Mac does not start it at all.
 codesign --force --sign - "$root/Labor Scope.app"
 ln -s /Applications "$root/Applications"
+cp -R "$files/Labor Scope In.clap" "$root/"
 hdiutil create -quiet -volname "Labor Scope" -srcfolder "$root" -format UDZO -ov "$out"

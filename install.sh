@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs or updates labor-scope for the current user, on macOS and Linux:
+# Installs or updates labor-scope and its plugin for the current user, on macOS and Linux:
 #   curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.sh | sh
 # LABOR_SCOPE_VERSION=v2.0.0-beta.1 takes that version, and LABOR_SCOPE_DIR another folder than ~/.local/bin.
 set -eu
@@ -16,6 +16,10 @@ main() {
         "Linux aarch64" | "Linux arm64") file=labor-scope-linux-arm64.tar.gz ;;
         "Darwin "*) file=labor-scope-macos.tar.gz ;;
         *) fail "there is no program for $(uname -s) on $(uname -m). You can build it yourself." ;;
+    esac
+    case "$(uname -s)" in
+        Darwin) plugins=$HOME/Library/Audio/Plug-Ins/CLAP ;;
+        *) plugins=$HOME/.clap ;;
     esac
     releases=https://github.com/Chri5thian/labor-scope-firmware/releases
     if [ -n "${LABOR_SCOPE_VERSION:-}" ]; then
@@ -60,8 +64,16 @@ main() {
     # In its place at once, so that one that is running goes on.
     mv -f "$program" "$to/labor-scope"
     made=
+    # For music programs, in the folder where they look for plugins. An older version may not have it.
+    plugin="Labor Scope In.clap"
+    if [ -e "$new/$plugin" ]; then
+        mkdir -p "$plugins"
+        [ ! -e "$plugins/$plugin" ] || mv "$plugins/$plugin" "$new/old"
+        mv "$new/$plugin" "$plugins/"
+    fi
 
     echo "Installed $("$to/labor-scope" --version) in $to"
+    [ ! -e "$plugins/$plugin" ] || echo "Installed the plugin for music programs in $plugins"
     case ":$PATH:" in
         *":$to:"*) echo "Try it: labor-scope --demo" ;;
         *)

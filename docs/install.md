@@ -1,7 +1,7 @@
 # Install the program
 
-This installs the computer program: the window, the terminal view, the command line and the MCP server. It
-changes nothing on the Scope. The Python library is not in it: see [Python](#python). For
+This installs the computer program: the window, the terminal view, the command line and the MCP server, and
+[the plugin for music programs](plugin.md). It changes nothing on the Scope. The Python library is not in it: see [Python](#python). For
 your own program in Rust, see [the Rust packages](rust.md#install).
 
 **The first version is a beta: see [the beta](#the-beta).** What this page says about the newest release, and about the
@@ -48,7 +48,8 @@ On Debian and Ubuntu the `.deb` is better: that also puts it in the menu, and le
 1. Download `labor-scope-setup.exe` and open it. If Windows says that it protected your PC, it does not know
    this program: choose "More info" and "Run anyway" only if you got the file from the page above. If there is no such choice,
    Smart App Control is on: that refuses every program that is not signed.
-2. Follow the steps. It installs for you only and asks for no administrator.
+2. Follow the steps. It installs for you only and asks for no administrator. The plugin for music programs is one of the
+   choices.
 3. Open "Labor Scope" in the Start menu. "Labor Scope (demo)" shows made-up signals, without a Scope.
 
 Or in PowerShell, which does the same without questions:
@@ -73,7 +74,10 @@ For `labor-scope` in a terminal, or instead of the app:
 curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/install.sh | sh
 ```
 
-To remove it: move the app to the Trash, or `rm ~/.local/bin/labor-scope`.
+The `.dmg` also has the plugin for music programs: [where to put it](plugin.md#where-it-is). `install.sh` does that by itself.
+
+To remove it: move the app to the Trash, or `rm ~/.local/bin/labor-scope`. The plugin:
+`rm -r ~/Library/Audio/Plug-Ins/CLAP/"Labor Scope In.clap"`.
 
 ## Linux
 
@@ -151,7 +155,7 @@ curl -fsSL https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/mai
 That one does not touch the system, so you may have to add yourself to the group that owns the port, mostly
 `dialout` (`sudo usermod -aG dialout $USER`, then log in again). The window needs a desktop with the libraries
 `libxcb1`, `libxkbcommon0` and `libxkbcommon-x11-0`. Without them it installs the version without the window, also
-as `labor-scope`. To remove it: `rm ~/.local/bin/labor-scope`.
+as `labor-scope`. To remove it: `rm ~/.local/bin/labor-scope ~/.clap/"Labor Scope In.clap"`.
 
 ## Python
 

@@ -39,7 +39,7 @@ If there is more than one Scope, the commands ask you to choose:
 ## Cannot open the port
 
 **"Is another program using the Scope?"** Only one program at a time can use the port. Close the window, the terminal
-view, and other programs that may use it, such as a serial monitor. The MCP server only holds the port while it
+view, a music program with [the plugin](plugin.md), and other programs that may use it, such as a serial monitor. The MCP server only holds the port while it
 measures, so try again in that case.
 
 **On Linux: "Your user may not use serial ports."** Add yourself to the group that owns the port. This is mostly

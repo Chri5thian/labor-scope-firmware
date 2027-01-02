@@ -23,6 +23,7 @@ screens, settings that stay the same on both sides, and recordings of every samp
 | [The window](../docs/window.md) | Everything with the mouse: seven screens, the knobs, and recordings that you can look through |
 | [The terminal view](../docs/terminal.md) | The same screens drawn with text, for a computer without a desktop too |
 | [The command line](../docs/command-line.md) | One task at a time, also in scripts |
+| [The plugin](../docs/plugin.md) | The channels as sound in Bitwig and other music programs |
 | [An AI assistant](../docs/assistants.md) | Claude and others measure with the Scope, and help you with the Labor |
 | [Python](../docs/python.md) | Your own measurements, with numpy |
 | [Rust](../docs/rust.md) | Your own programs, with every sample |
