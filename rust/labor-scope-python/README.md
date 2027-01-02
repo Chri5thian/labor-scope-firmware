@@ -4,7 +4,7 @@ Reads and records the three channels of a Labor Scope over USB, and changes its 
 Python 3.10 or later and, to build it, Rust.
 
 **New to this?** First [install it](https://github.com/Chri5thian/labor-scope-firmware/blob/main/docs/install.md#python). Then
-[docs/python.md](https://github.com/Chri5thian/labor-scope-firmware/blob/main/docs/python.md) shows the first steps, also without a Scope, and explains
+[docs/python.md](https://github.com/Chri5thian/labor-scope-firmware/blob/main/docs/python.md) shows the first steps, and explains
 every function, setting and error. There are small programs to start from in [examples](https://github.com/Chri5thian/labor-scope-firmware/tree/main/rust/labor-scope-python/examples).
 
 ```python
@@ -12,7 +12,7 @@ from labor_scope import Scope, find
 
 find()  # the ports of the connected Scopes
 
-with Scope() as scope:  # the only one, or Scope(port="COM7"), or Scope(demo=True) without one
+with Scope() as scope:  # the only one, or Scope(port="COM7")
     print(scope.settings)
     scope.set(time=5, range2="500mV", offset=-1.2)
     scope.save_state(1)  # and load_state(1) brings the settings back

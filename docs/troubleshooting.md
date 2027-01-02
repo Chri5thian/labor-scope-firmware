@@ -9,10 +9,10 @@ It says "not recognized" or "command not found".
 
 - **Just installed?** Open a new terminal. A terminal that was open already does not know it yet.
 - **On a Mac with the app:** the terminal does not look in Applications. Type the whole path, with the quotes:
-  `"/Applications/Labor Scope.app/Contents/MacOS/labor-scope" --demo`.
+  `"/Applications/Labor Scope.app/Contents/MacOS/labor-scope"`.
 - **After `install.sh`:** it says so if its folder is not in your PATH, and which line to add.
-- **Unpacked, not installed:** go to the folder of the program, and type `.\labor-scope.exe --demo` on Windows or
-  `./labor-scope --demo` on Linux and macOS.
+- **Unpacked, not installed:** go to the folder of the program, and type `.\labor-scope.exe` on Windows or
+  `./labor-scope` on Linux and macOS.
 
 ## The program does not start
 
@@ -38,9 +38,15 @@ If there is more than one Scope, the commands ask you to choose:
 
 ## Cannot open the port
 
-**"Is another program using the Scope?"** Only one program at a time can use the port. Close the window, the terminal
-view, a music program with [the plugin](plugin.md), and other programs that may use it, such as a serial monitor. The MCP server only holds the port while it
-measures, so try again in that case.
+**"Is another program using the Scope?"** Our own programs share the Scope, so this is another one. Close programs
+that may use the port, such as a serial monitor or an older release of Labor Scope. A command or an assistant that measures
+for a few seconds does keep the others waiting. And only one Scope at a time can be shared: a second one is for one program.
+
+With the original firmware only one program at a time can use it. Then close the window or the terminal view too. The MCP
+server only holds the port while it measures, so try again in that case.
+
+**"The connection to the Scope has ended"?** The Scope is off or unplugged, or the program that shared it has closed. The
+window, the terminal view and the plugin connect again by themselves. Start a command again.
 
 **On Linux: "Your user may not use serial ports."** Add yourself to the group that owns the port. This is mostly
 `dialout`, and `uucp` on some systems:

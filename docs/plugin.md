@@ -11,7 +11,7 @@ It needs [version 2 of the firmware](../README.md#which-firmware-can-do-what), a
 ## Use it
 
 1. [Install the program](install.md). The plugin comes with it.
-2. Connect the Scope, and close the [window](window.md) and everything else that uses it.
+2. Connect the Scope.
 3. Put **Labor Scope In** on an audio track, as an audio effect. If your program does not list it, let it look for new plugins.
 4. Choose the **Channel**:
 
@@ -29,6 +29,17 @@ plugin, so the input of its own track has nothing to record.
 
 **Channel 3 is the audio output of the Labor.** If your speakers play it and a microphone goes into the Labor, it can howl.
 
+## The window next to it
+
+The [window](window.md) or the [terminal view](terminal.md) can be open at the same time. You see the waves and change the
+settings there, while the sound goes on.
+
+The first program that connects shares the Scope with the others on your computer. If you close that one, another takes over,
+and the sound stops for about a second. So **before you record, start the plugin first**, and then the window. Or leave the
+window open.
+
+This needs the same release of all programs: one from before this cannot share.
+
 ## What it tells
 
 The plugin has no window of its own. Its second value, **Scope**, says how the connection is:
@@ -37,15 +48,12 @@ The plugin has no window of its own. Its second value, **Scope**, says how the c
 |---|---|
 | Connected | |
 | Not found | Is it on, and connected with a cable that also carries data? The plugin keeps looking |
-| In use by another program | Close the window of Labor Scope, and other programs that use the port. The plugin then takes over |
+| In use by another program | Close the program that uses the port, such as an older Labor Scope or a serial monitor. The plugin then takes over |
 | No right to use the port | [Add yourself to a group](troubleshooting.md#cannot-open-the-port), on Linux |
 | More than one Scope | Leave one connected |
 | Needs firmware version 2 | |
 
 The Scope is free again when you switch the plugin off or remove it. Turning down the track is not enough.
-
-If a second track says that the Scope is in use, your music program runs each plugin apart from the others. Let it run them
-together: in Bitwig that is under Settings, Plug-ins.
 
 ## How good it sounds
 
@@ -57,7 +65,8 @@ together: in Bitwig that is under Settings, Plug-ins.
   rate.
 - **Steady voltages** such as CV come through on channels 1 and 2, if your music program lets them.
 
-While the plugin is on, the Scope waits with saving what you change on its Settings screen.
+While the plugin is on, the Scope does not remember changed settings for the next time you switch it on. It saves them once
+you switch the plugin off. Loading or saving a **state** gives a short gap in the sound.
 
 ## Where it is
 

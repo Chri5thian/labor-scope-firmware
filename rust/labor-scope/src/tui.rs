@@ -1454,9 +1454,6 @@ mod tests {
     };
 
     use ratatui::{Terminal, backend::TestBackend};
-    use serialport::{
-        ClearBuffer, DataBits, FlowControl, Parity, Result as Serial, SerialPort, StopBits,
-    };
 
     use super::*;
     use crate::link::{Batch, Link};
@@ -1494,35 +1491,6 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
-    }
-
-    #[rustfmt::skip]
-    impl SerialPort for Original {
-        fn name(&self) -> Option<String> { None }
-        fn baud_rate(&self) -> Serial<u32> { unimplemented!() }
-        fn data_bits(&self) -> Serial<DataBits> { unimplemented!() }
-        fn flow_control(&self) -> Serial<FlowControl> { unimplemented!() }
-        fn parity(&self) -> Serial<Parity> { unimplemented!() }
-        fn stop_bits(&self) -> Serial<StopBits> { unimplemented!() }
-        fn timeout(&self) -> Duration { unimplemented!() }
-        fn set_baud_rate(&mut self, _: u32) -> Serial<()> { unimplemented!() }
-        fn set_data_bits(&mut self, _: DataBits) -> Serial<()> { unimplemented!() }
-        fn set_flow_control(&mut self, _: FlowControl) -> Serial<()> { unimplemented!() }
-        fn set_parity(&mut self, _: Parity) -> Serial<()> { unimplemented!() }
-        fn set_stop_bits(&mut self, _: StopBits) -> Serial<()> { unimplemented!() }
-        fn set_timeout(&mut self, _: Duration) -> Serial<()> { unimplemented!() }
-        fn write_request_to_send(&mut self, _: bool) -> Serial<()> { unimplemented!() }
-        fn write_data_terminal_ready(&mut self, _: bool) -> Serial<()> { unimplemented!() }
-        fn read_clear_to_send(&mut self) -> Serial<bool> { unimplemented!() }
-        fn read_data_set_ready(&mut self) -> Serial<bool> { unimplemented!() }
-        fn read_ring_indicator(&mut self) -> Serial<bool> { unimplemented!() }
-        fn read_carrier_detect(&mut self) -> Serial<bool> { unimplemented!() }
-        fn bytes_to_read(&self) -> Serial<u32> { unimplemented!() }
-        fn bytes_to_write(&self) -> Serial<u32> { unimplemented!() }
-        fn clear(&self, _: ClearBuffer) -> Serial<()> { unimplemented!() }
-        fn try_clone(&self) -> Serial<Box<dyn SerialPort>> { unimplemented!() }
-        fn set_break(&self) -> Serial<()> { unimplemented!() }
-        fn clear_break(&self) -> Serial<()> { unimplemented!() }
     }
 
     fn original() -> (Arc<AtomicBool>, Source) {

@@ -44,8 +44,8 @@ as `labor-scope://guide`, and each topic as `labor-scope://guide/` with its name
 
 ## Good to know
 
-- **It shares the Scope.** The server only holds the port while it measures, so the command line works in between.
-  The window and the terminal view keep the port to themselves: close them first.
+- **It shares the Scope.** With version 2 of the firmware, the window, the terminal view and the plugin can stay open. With
+  the original firmware, close the window and the terminal view first. The server only holds the port while it measures.
 - **With the original firmware** tell the assistant the Range, Offset, Time and Scope Width that you see on the Scope.
   Or add them as arguments, such as `"args": ["mcp", "--range", "1V", "--time", "10"]`.
 - **It waits for you.** If you start `labor-scope mcp` in a terminal, nothing happens: it waits for an assistant. Ctrl+C

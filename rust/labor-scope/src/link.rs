@@ -5,6 +5,7 @@
 use std::{
     f64::consts::TAU,
     io::{self, Read, Write},
+    net::TcpListener,
     time::{Duration, Instant},
 };
 
@@ -12,12 +13,15 @@ use scope_meters::lissajous;
 use scope_protocol::{
     Device, Frame, PART, Picture, Request, STATES, Samples, Screen, Setting, Settings,
 };
-use serialport::{SerialPort, SerialPortType};
+use serialport::SerialPortType;
 
+use self::share::{ADDRESS, Hub, Shared};
 use crate::{
     settings::{needs_complete, sorted},
     trace::{BYTES, CHANNELS, COLUMNS, RANGES, SAMPLE_RATE, Setup, Trace, WIDTHS},
 };
+
+mod share;
 
 const VENDOR: u16 = 0x381A;
 const PRODUCT: u16 = 0x1002;
@@ -25,6 +29,8 @@ const PRODUCT: u16 = 0x1002;
 const BAUD: u32 = 115_200;
 const _: () = assert!(BAUD != 1200);
 const TIMEOUT: Duration = Duration::from_millis(500);
+/// For a program that uses the Scope for a moment.
+const MOMENT: Duration = Duration::from_secs(2);
 /// How long to wait when the Scope has nothing new.
 const PAUSE: Duration = Duration::from_millis(4);
 
@@ -40,19 +46,38 @@ fn is_scope(kind: &SerialPortType) -> bool {
     matches!(kind, SerialPortType::UsbPort(usb) if (usb.vid, usb.pid) == (VENDOR, PRODUCT))
 }
 
+/// What bytes go through: the port itself, or the program that has it.
+#[doc(hidden)]
+pub trait Port: Read + Write + Send {}
+
+impl<P: Read + Write + Send> Port for P {}
+
 /// Where pictures come from.
 #[non_exhaustive]
 pub enum Source {
     // Parts of the program. They can change in every version.
     #[doc(hidden)]
-    Usb(Link<Box<dyn SerialPort>>),
+    Usb(Link<Box<dyn Port>>),
     #[doc(hidden)]
     Demo(Box<Demo>),
 }
 
 impl Source {
-    /// Opens the Scope on `port`, or the only one that is connected.
+    /// Opens the Scope on `port`, or the only one that is connected. With version 2 of the firmware,
+    /// other programs with this library can use it at the same time. They lose it for a moment when the
+    /// one that was first closes.
     pub fn open(port: Option<&str>) -> io::Result<Self> {
+        Self::open_for(port, true)
+    }
+
+    /// As [`Self::open`], but does not let other programs use the Scope through this one. They wait a
+    /// moment, as with the original firmware.
+    #[doc(hidden)]
+    pub fn open_briefly(port: Option<&str>) -> io::Result<Self> {
+        Self::open_for(port, false)
+    }
+
+    fn open_for(port: Option<&str>, shares: bool) -> io::Result<Self> {
         let name = match port {
             Some(name) => name.to_owned(),
             None => {
@@ -74,19 +99,46 @@ impl Source {
                 }
             }
         };
-        let port = serialport::new(&name, BAUD).timeout(TIMEOUT).open().map_err(|e| {
-            let denied =
-                matches!(e.kind, serialport::ErrorKind::Io(io::ErrorKind::PermissionDenied));
-            let why = if denied && cfg!(target_os = "linux") {
-                "Your user may not use serial ports. Add it to the group that owns this port, \
-                 often dialout or uucp, and log in again."
-            } else {
-                "Is another program using the Scope?"
+        let name = share::plain_name(&name);
+        let start = Instant::now();
+        let mut again = true;
+        let port = loop {
+            let error = match serialport::new(&name, BAUD).timeout(TIMEOUT).open() {
+                Ok(port) => break port,
+                Err(error) => error,
             };
-            let why = format!("Cannot open {name}. {why} ({e})");
-            io::Error::new(io::Error::from(e).kind(), why)
-        })?;
-        Ok(Self::Usb(Link::new(port)))
+            let refused =
+                match share::connect().and_then(|stream| Shared::join(stream, &name, None)) {
+                    Ok(link) => return Ok(Self::Usb(link.boxed())),
+                    Err(e) if start.elapsed() < MOMENT => e.kind(),
+                    Err(_) => return Err(closed(&name, error)),
+                };
+            match refused {
+                // The other program only needed the Scope for a moment.
+                io::ErrorKind::ConnectionAborted => again = true,
+                // Once: a program of ours can just have opened the port.
+                io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut if again => {
+                    again = false;
+                    std::thread::sleep(PAUSE);
+                }
+                _ => return Err(closed(&name, error)),
+            }
+        };
+        // Right away, so that other programs know that they can wait.
+        let listener = TcpListener::bind(ADDRESS).ok();
+        let mut link = Link::new(port);
+        if !shares {
+            link.listener = listener;
+            return Ok(Self::Usb(link.boxed()));
+        }
+        // The original firmware is for one program. So is another one without these.
+        if link.settings()?.is_none() {
+            return Ok(Self::Usb(link.boxed()));
+        }
+        let Some(listener) = listener else { return Ok(Self::Usb(link.boxed())) };
+        let Ok(stream) = share::connect() else { return Ok(Self::Usb(link.boxed())) };
+        let hub = Hub::start(link.port, &name, listener)?;
+        Ok(Self::Usb(Shared::join(stream, &name, Some(hub))?.boxed()))
     }
 
     /// Made-up signals, to try a program without a Scope.
@@ -183,6 +235,15 @@ impl Source {
         }
     }
 
+    /// As [`Self::samples`], but for sound: what is there first, without waiting for the rest.
+    #[doc(hidden)]
+    pub fn next_samples(&mut self) -> io::Result<Batch> {
+        match self {
+            Self::Usb(link) => link.samples_of(1),
+            Self::Demo(_) => self.samples(),
+        }
+    }
+
     pub fn stop_recording(&mut self) -> io::Result<()> {
         match self {
             Self::Usb(link) => link.stop_recording(),
@@ -192,6 +253,18 @@ impl Source {
             }
         }
     }
+}
+
+fn closed(name: &str, e: serialport::Error) -> io::Error {
+    let denied = matches!(e.kind, serialport::ErrorKind::Io(io::ErrorKind::PermissionDenied));
+    let why = if denied && cfg!(target_os = "linux") {
+        "Your user may not use serial ports. Add it to the group that owns this port, often dialout \
+         or uucp, and log in again."
+    } else {
+        "Is another program using the Scope?"
+    };
+    let why = format!("Cannot open {name}. {why} ({e})");
+    io::Error::new(io::Error::from(e).kind(), why)
 }
 
 /// Samples of a recording, in millivolts at the inputs, [`SAMPLE_RATE`] a second.
@@ -207,6 +280,8 @@ pub struct Batch {
 
 pub struct Link<P> {
     port: P,
+    /// Where other programs wait until this one is done. After the port, as they want that next.
+    listener: Option<TcpListener>,
     /// Bytes of an earlier, broken off transfer may still come in.
     dirty: bool,
     /// Whether the Scope sends its settings, once that is known.
@@ -225,6 +300,7 @@ impl<P: Read + Write> Link<P> {
     pub fn new(port: P) -> Self {
         Self {
             port,
+            listener: None,
             dirty: true,
             synced: None,
             last: None,
@@ -233,6 +309,14 @@ impl<P: Read + Write> Link<P> {
             ahead: None,
             failed: None,
         }
+    }
+
+    fn boxed(self) -> Link<Box<dyn Port>>
+    where
+        P: Send + 'static,
+    {
+        let Self { port, listener, dirty, synced, last, next, gaps, ahead, failed } = self;
+        Link { port: Box::new(port), listener, dirty, synced, last, next, gaps, ahead, failed }
     }
 
     /// Does `work` with a Scope that sends its settings, or `other` with the original firmware.
@@ -357,13 +441,12 @@ impl<P: Read + Write> Link<P> {
                 }
                 answer = link.receive();
             }
-            let settings = Settings::from_bytes(&answer?).ok_or_else(strange)?;
-            let saved = settings.device.states >> slot & 1 == 1;
-            saved
-                .then_some(settings)
-                .ok_or_else(|| io::Error::other("The Scope could not save it."))
+            Settings::from_bytes(&answer?).ok_or_else(strange)
         };
-        self.with(work, |_| Err(original("save a state from the computer")))
+        let settings = self.with(work, |_| Err(original("save a state from the computer")))?;
+        // Not in there, as an error in there is one of the connection.
+        let saved = settings.device.states >> slot & 1 == 1;
+        saved.then_some(settings).ok_or_else(|| io::Error::other("The Scope could not save it."))
     }
 
     pub fn reset_voltmeter(&mut self) -> io::Result<()> {
@@ -398,21 +481,27 @@ impl<P: Read + Write> Link<P> {
     }
 
     pub fn samples(&mut self) -> io::Result<Batch> {
+        // As many as the Scope can hold, so that this always ends.
+        self.samples_of(300)
+    }
+
+    /// Of at most so many parts.
+    fn samples_of(&mut self, most: usize) -> io::Result<Batch> {
         if let Some(error) = self.failed.take() {
             self.dirty = true;
             return Err(error);
         }
-        let batch = self.with(Self::read_samples, |_| Err(original("record without gaps")));
+        let batch =
+            self.with(|link| link.read_samples(most), |_| Err(original("record without gaps")));
         // The answer that was late can still come in.
         self.dirty |= self.failed.is_some();
         batch
     }
 
     /// Up to the next place where some are missing, if there is one.
-    fn read_samples(&mut self) -> io::Result<Batch> {
+    fn read_samples(&mut self, most: usize) -> io::Result<Batch> {
         let mut batch = Batch::default();
-        // As many as the Scope can hold, so that this always ends.
-        for _ in 0..300 {
+        for _ in 0..most {
             let part = match self
                 .ahead
                 .take()

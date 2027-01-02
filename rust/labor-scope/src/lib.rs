@@ -1,8 +1,8 @@
 //! Reads, measures and records the three channels of a [Labor Scope] over USB, and changes its
 //! settings. The program `labor-scope` is made with it.
 //!
-//! [`link::Source`] is the connection. [`link::Source::demo`] makes up signals, so all of this also
-//! works without a Scope:
+//! [`link::Source`] is the connection. This example uses [`link::Source::demo`], which makes up signals for
+//! a test without a Scope:
 //!
 //! ```
 //! use labor_scope::{link::Source, settings, trace::{Measured, Setup}};

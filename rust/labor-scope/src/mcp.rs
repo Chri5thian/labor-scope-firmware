@@ -290,8 +290,17 @@ async fn with_scope<T: Send + 'static>(
     connection: &Connection,
     work: impl FnOnce(&mut Source) -> io::Result<T> + Send + 'static,
 ) -> Result<T, String> {
+    with_scope_for(connection, 0.0, work).await
+}
+
+/// As [`with_scope`], for work that takes so many seconds.
+async fn with_scope_for<T: Send + 'static>(
+    connection: &Connection,
+    seconds: f64,
+    work: impl FnOnce(&mut Source) -> io::Result<T> + Send + 'static,
+) -> Result<T, String> {
     let connection = connection.clone();
-    tokio::task::spawn_blocking(move || work(&mut connection.open()?))
+    tokio::task::spawn_blocking(move || work(&mut connection.open_for(seconds)?))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
@@ -373,9 +382,11 @@ impl Server {
     ) -> Result<Json<cli::Found<cli::Levels>>, String> {
         check_seconds(seconds)?;
         let stop = move || context.ct.is_cancelled();
-        with_scope(&self.connection, move |source| cli::voltmeter(source, seconds, stop))
-            .await
-            .map(Json)
+        with_scope_for(&self.connection, seconds, move |source| {
+            cli::voltmeter(source, seconds, stop)
+        })
+        .await
+        .map(Json)
     }
 
     /// Gives the note of each channel, how many cents it is off, and its frequency. A wave must go
@@ -466,7 +477,7 @@ impl Server {
         let File { path, overwrite, settings } = file;
         let (path, setup) = (full(path)?, settings.setup(self.setup)?);
         let length = Duration::from_secs_f64(seconds);
-        with_scope(&self.connection, move |source| {
+        with_scope_for(&self.connection, seconds, move |source| {
             if source.records()? {
                 let stop = |_| context.ct.is_cancelled();
                 let done = record::tape(&path, source, length, overwrite, stop)?;

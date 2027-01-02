@@ -52,7 +52,7 @@ const WIDTH: usize = 100;
 
 const EXAMPLES: &str = "\
 Examples:
-  labor-scope watch --demo                  Look around without a Scope
+  labor-scope watch                         See the channels live
   labor-scope measure                       Measure every channel
   labor-scope set time=5 range2=500mV       Change the Scope
   labor-scope record take.wav --seconds 10  Record every sample
@@ -227,8 +227,19 @@ impl Connection {
         Self { port: None, demo: true }
     }
 
+    /// For as long as the program likes: others can use the Scope through it.
     pub fn open(&self) -> io::Result<Source> {
         if self.demo { Ok(Source::demo()) } else { Source::open(self.port.as_deref()) }
+    }
+
+    /// For so many seconds: a short time keeps the others waiting, but not a long one.
+    pub fn open_for(&self, seconds: f64) -> io::Result<Source> {
+        if seconds > 1.0 { self.open() } else { self.open_briefly() }
+    }
+
+    /// For one answer. Others wait for it, as they would lose the Scope right after.
+    pub fn open_briefly(&self) -> io::Result<Source> {
+        if self.demo { Ok(Source::demo()) } else { Source::open_briefly(self.port.as_deref()) }
     }
 }
 
@@ -334,17 +345,17 @@ pub fn run() -> io::Result<()> {
         }
         Command::Man { roff } => writeln!(io::stdout(), "{}", manual(roff).trim_end()),
         Command::Settings { json } => {
-            let settings = connection.open()?.settings()?.ok_or_else(original)?;
+            let settings = connection.open_briefly()?.settings()?.ok_or_else(original)?;
             print_settings(&settings, json)
         }
         Command::Set { changes } => set(&connection, &changes.concat()),
         Command::Screen { name: Some(change) } => set(&connection, &change),
         Command::Screen { name: None } => {
-            let now = complete(&mut connection.open()?)?.get(Setting::Screen);
+            let now = complete(&mut connection.open_briefly()?)?.get(Setting::Screen);
             writeln!(io::stdout(), "{}", settings::text(Setting::Screen, now))
         }
         Command::State(State::List) => {
-            let filled = filled(&complete(&mut connection.open()?)?);
+            let filled = filled(&complete(&mut connection.open_briefly()?)?);
             let mut out = anstream::stdout().lock();
             (1..=STATES).try_for_each(|number| {
                 let is = if filled.contains(&number) { "filled" } else { "empty" };
@@ -352,17 +363,17 @@ pub fn run() -> io::Result<()> {
             })
         }
         Command::State(State::Load { number }) => {
-            load_state(&mut connection.open()?, number)?;
+            load_state(&mut connection.open_briefly()?, number)?;
             eprintln!("Loaded state {number}");
             Ok(())
         }
         Command::State(State::Save { number, overwrite }) => {
-            save_state(&mut connection.open()?, number, overwrite)?;
+            save_state(&mut connection.open_briefly()?, number, overwrite)?;
             eprintln!("Saved state {number}");
             Ok(())
         }
         Command::Measure { json } => {
-            let trace = connection.open()?.read()?;
+            let trace = connection.open_briefly()?.read()?;
             let setup = setup.fitted(&trace);
             let channels: [_; CHANNELS] =
                 std::array::from_fn(|ch| Measured::new(&trace, ch, &setup));
@@ -376,7 +387,7 @@ pub fn run() -> io::Result<()> {
             Ok(())
         }
         Command::Spectrum { json } => {
-            let found = spectrum(&mut connection.open()?)?;
+            let found = spectrum(&mut connection.open_briefly()?)?;
             print_found(&found, json, &["Strongest", "Second", "Third", "Fourth"], 17, |tones| {
                 let tone = |i| tones.strongest.get(i);
                 let text = |Tone { hertz, volts, .. }: &Tone| format!("{hertz:.1} Hz {volts:.2} V");
@@ -386,7 +397,7 @@ pub fn run() -> io::Result<()> {
         Command::Voltmeter { seconds, json } => {
             let interrupted = interrupted();
             let stop = || interrupted.load(Ordering::Relaxed);
-            let found = voltmeter(&mut connection.open()?, seconds, stop)?;
+            let found = voltmeter(&mut connection.open_for(seconds)?, seconds, stop)?;
             let header = ["Mean", "Lowest", "Highest", "RMS", "Lowest", "Highest"];
             print_found(&found, json, &header, 10, |Levels { mean, rms }| {
                 let values = [mean, rms].into_iter().flat_map(|l| [l.now, l.min, l.max]);
@@ -394,7 +405,7 @@ pub fn run() -> io::Result<()> {
             })
         }
         Command::Tuner { json } => {
-            let found = tuner(&mut connection.open()?)?;
+            let found = tuner(&mut connection.open_briefly()?)?;
             print_found(&found, json, &["Note", "Cents", "Frequency"], 11, |note| match note {
                 Some(Note { hertz, name, cents }) => {
                     vec![name.clone(), format!("{cents:+}"), format!("{hertz:.2} Hz")]
@@ -411,7 +422,7 @@ pub fn run() -> io::Result<()> {
         }
         Command::Lissajous { file, overwrite } => {
             let Figure { right, up, seconds, points, missing } =
-                lissajous(&mut connection.open()?)?;
+                lissajous(&mut connection.open_briefly()?)?;
             let mut options = File::options();
             options.write(true).create_new(!overwrite).create(overwrite).truncate(overwrite);
             let out = options.open(&file).map_err(|e| {
@@ -433,7 +444,7 @@ pub fn run() -> io::Result<()> {
             Ok(())
         }
         Command::Save { file, overwrite } => {
-            let trace = connection.open()?.read()?;
+            let trace = connection.open_briefly()?.read()?;
             let setup = setup.fitted(&trace);
             save(&file, &trace, &setup, overwrite)?;
             eprintln!("Saved {}", file.display());
@@ -480,7 +491,7 @@ pub fn run() -> io::Result<()> {
 }
 
 fn set(connection: &Connection, changes: &[(Setting, i16)]) -> io::Result<()> {
-    let settings = connection.open()?.change(changes)?;
+    let settings = connection.open_briefly()?.change(changes)?;
     for (i, &(setting, wanted)) in changes.iter().enumerate() {
         // As in `range=1V range2=2V`: only the last change of a setting counts.
         if changes[i + 1..].iter().any(|(later, _)| *later == setting) {

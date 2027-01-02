@@ -4,16 +4,16 @@ Shows, measures and records the three channels of a
 [Labor Scope](https://www.ericasynths.lv/edu-diy-labor-scope-3236/) on the computer, and changes its settings. That is
 the oscilloscope add-on for the Erica Synths x Moritz Klein EDU DIY Labor. This is unofficial.
 
-It has a window, a live view for the terminal, a command line, and an MCP server for AI assistants. It also works
-without a Scope, with made-up signals.
+It has a window, a live view for the terminal, a command line, and an MCP server for AI assistants. It works
+with every firmware of the Scope.
 
 ![The window with three channels, their values and the knobs](https://raw.githubusercontent.com/Chri5thian/labor-scope-firmware/main/window.png)
 
 ## The program
 
     cargo install --locked labor-scope
-    labor-scope --demo          # the window, with made-up signals
-    labor-scope watch --demo    # the live view in the terminal
+    labor-scope          # the window
+    labor-scope watch    # the live view in the terminal
     labor-scope --help
 
 Before the final 2.0 it is not on crates.io: then add `--git https://github.com/Chri5thian/labor-scope-firmware`, also below.
@@ -34,7 +34,7 @@ There are also [installers](https://github.com/Chri5thian/labor-scope-firmware/b
 use labor_scope::{link::Source, trace::{Measured, Setup}};
 
 fn main() -> std::io::Result<()> {
-    let mut scope = Source::demo(); // or Source::open(None)? for the only Scope that is connected
+    let mut scope = Source::open(None)?; // the only Scope that is connected
     let picture = scope.read()?;
     let setup = Setup::default().fitted(&picture);
     for channel in 0..3 {

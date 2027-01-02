@@ -1,5 +1,4 @@
-//! Gets the samples from the Scope. Its port is for one program at a time, so all plugins in a music
-//! program share one connection.
+//! Gets the samples from the Scope. All plugins in a music program share one connection.
 
 use std::{
     io,
@@ -89,9 +88,15 @@ impl Feed {
                 while !shared.stop.load(Relaxed) {
                     let error = run(&shared, &open).err();
                     let state = error.map_or(State::NotFound, |e| reason(&e));
-                    shared.state.store(state as u8, Relaxed);
-                    // Each try takes the port for a moment, and another program may want that Scope.
-                    let pause = if state == State::NeedsVersion2 { 10 * RETRY } else { RETRY };
+                    let before = shared.state.swap(state as u8, Relaxed);
+                    let pause = match state {
+                        // Each try takes the port for a moment, and another program may want that
+                        // Scope.
+                        State::NeedsVersion2 => 10 * RETRY,
+                        // The program that shared the Scope has closed, so its port is free.
+                        _ if before == State::Connected as u8 => RETRY / 20,
+                        _ => RETRY,
+                    };
                     if !shared.stop.load(Relaxed) {
                         thread::park_timeout(pause);
                     }
@@ -133,7 +138,7 @@ fn run(shared: &Shared, open: impl Fn() -> io::Result<Source>) -> io::Result<()>
     scope.start_recording()?;
     shared.state.store(State::Connected as u8, Relaxed);
     while !shared.stop.load(Relaxed) {
-        let batch = scope.samples()?;
+        let batch = scope.next_samples()?;
         lock(&shared.listeners).retain_mut(|listener| {
             for frame in &batch.frames {
                 listener.push(*frame).ok(); // a music program that stands still misses them

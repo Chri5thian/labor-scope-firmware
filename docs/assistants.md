@@ -9,9 +9,9 @@ What the assistant measures goes to the company behind it, like everything else 
 ## Before you start
 
 1. [Install the program](install.md), and open a new terminal.
-2. Check that `labor-scope measure --demo` shows numbers.
-3. Close the window and the terminal view of Labor Scope before an assistant uses the Scope: they keep the
-   port for themselves as long as they are open. An assistant only takes it while it measures.
+2. Connect the Scope, and check that `labor-scope measure` shows numbers.
+3. With version 2 of the firmware, the window or the terminal view can stay open: you see there what the assistant
+   does. With the original firmware, close them first: then only one program at a time can use the Scope.
 
 If an assistant cannot find `labor-scope`, give it the whole path. `where.exe labor-scope` (Windows) or
 `which labor-scope` (macOS, Linux) shows it. An app that you start from the desktop often does not know the
@@ -140,8 +140,8 @@ you change a circuit, and check the wiring yourself before you switch it on, abo
 ## If it does not work
 
 - **Not connected, or "command not found":** use the whole path, as above, and start the assistant again.
-- **"No Labor Scope found", or the port is in use:** is the USB cable in, and is the window or the
-  terminal view still open?
+- **"No Labor Scope found", or the port is in use:** is the USB cable in? And does
+  [another program](troubleshooting.md#cannot-open-the-port) use the port?
 - **It says that version 2 is needed:** with the original firmware an assistant can only read the scope screen, and you
   have to [tell it how the Scope is set](mcp.md#good-to-know).
 
