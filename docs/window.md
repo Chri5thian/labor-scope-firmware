@@ -4,13 +4,10 @@ The window shows the three channels of the Scope live, measures them, and record
 
 ![The window with the scope screen](../window.png)
 
-    labor-scope --demo      # with made-up signals, without a Scope
-    labor-scope             # with a connected Scope
+Open Labor Scope like any other program, or type `labor-scope` in a terminal. If you have no program yet:
+[install it](install.md).
 
-The first time it is easiest with `--demo`. On Windows both are also in the Start menu, as "Labor Scope (demo)" and
-"Labor Scope". If you have no program yet: [install it](install.md).
-
-The top of the window says `Connected`, `Demo signals` or `No Scope`. You may also connect the Scope after
+The top of the window says `Connected` or `No Scope`. You may also connect the Scope after
 you opened the window: it keeps looking.
 
 ## What works with which firmware

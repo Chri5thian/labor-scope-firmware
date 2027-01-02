@@ -75,11 +75,11 @@ main() {
     echo "Installed $("$to/labor-scope" --version) in $to"
     [ ! -e "$plugins/$plugin" ] || echo "Installed the plugin for music programs in $plugins"
     case ":$PATH:" in
-        *":$to:"*) echo "Try it: labor-scope --demo" ;;
+        *":$to:"*) echo "Connect the Scope and type: labor-scope" ;;
         *)
             echo "That folder is not in your PATH yet. Add this line to ~/.profile, or ~/.zprofile on a Mac:"
             echo "  export PATH=\"$to:\$PATH\""
-            echo "Or start it as: $to/labor-scope --demo"
+            echo "Or start it as: $to/labor-scope"
             ;;
     esac
 }

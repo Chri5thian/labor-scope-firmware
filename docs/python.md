@@ -3,13 +3,12 @@
 Reads and records the three channels of a Labor Scope over USB from a Python program, and changes its
 settings.
 
-You do not need a Scope to try it: with `Scope(demo=True)` the library makes up signals. All examples on
-this page work that way.
+The numbers on this page are examples: yours depend on what you connect.
 
 - [What it can do](#what-it-can-do)
 - [Install](#install)
-- [First steps without a Scope](#first-steps-without-a-scope)
-- [With a Scope](#with-a-scope)
+- [Connect the Scope](#connect-the-scope)
+- [First steps](#first-steps)
 - [Programs to start from](#programs-to-start-from)
 - [Settings](#settings)
 - [The picture of the scope screen](#the-picture-of-the-scope-screen)
@@ -20,6 +19,7 @@ this page work that way.
 - [Working with numpy](#working-with-numpy)
 - [Original firmware](#original-firmware)
 - [Common problems](#common-problems)
+- [Test without a Scope](#test-without-a-scope)
 - [Reference](#reference): every class, method, unit and error
 
 ## What it can do
@@ -51,53 +51,10 @@ their settings, but it does not read the numbers on those screens. Calculate the
 **This page just says `python`. Type `.venv\Scripts\python` on Windows and `.venv/bin/python` on macOS and Linux instead**,
 in the folder that you made there.
 
-## First steps without a Scope
-
-Save this as `first.py` in your folder:
-
-```python
-from labor_scope import Scope
-
-with Scope(demo=True) as scope:
-    take = scope.record(2.0)
-
-print(take.volts.shape)
-for channel in take.measure():
-    print(channel)
-```
-
-Run it with `python first.py`. After two seconds you see:
-
-```text
-(3, 96096)
-Measurement(min=-4.999, max=4.999, peak_to_peak=9.998, mean=0.000, rms=3.142, frequency=440.000, clipped=False)
-Measurement(min=-4.000, max=3.999, peak_to_peak=7.999, mean=0.002, rms=2.309, frequency=220.000, clipped=False)
-Measurement(min=1.000, max=2.999, peak_to_peak=1.999, mean=2.000, rms=2.121, frequency=None, clipped=False)
-```
-
-What happens here:
-
-- `with Scope(demo=True) as scope:` opens the made-up Scope. At the end of the `with` block the connection
-  closes by itself, also after an error.
-- `scope.record(2.0)` waits two seconds and gives back every sample. A sample is one reading of the voltage.
-- `take.volts` has a row for each of the 3 channels, with 96096 samples in it.
-- `take.measure()` measures each channel. Volts and hertz. The third has no frequency (`None`), because its wave is
-  too slow for two seconds.
-
-The made-up signals are a sine of 440 Hz on channel 1 that slowly gets louder and softer, a sawtooth of 220 Hz
-from -4 to 4 V on channel 2, and a slow wave from 1 to 3 V on channel 3. A made-up recording always starts at
-the same point, so it is the same every time.
-
-The demo does what version 2 does, so it also has all settings and states. It is a little simpler: for example,
-it never misses a sample, takes any whole number as the time, and ignores the trigger and AC coupling.
-
-Python counts from 0. So `take.volts[0]` and `take.measure()[0]` are channel 1. The settings count from 1 as on
-the Scope: `range1` is channel 1.
-
-## With a Scope
+## Connect the Scope
 
 1. Connect the Scope to the computer with a USB cable and switch it on.
-2. Close other programs that use the Scope. Only one at a time can.
+2. Other programs of this release can stay open. The original firmware is for one program at a time.
 3. See whether the computer finds it:
 
    ```python
@@ -109,7 +66,7 @@ the Scope: `range1` is channel 1.
    This shows the name of its port: on Windows such as `['COM7']`, on Linux such as `['/dev/ttyACM0']`, on a Mac
    a name that starts with `/dev/cu.`. An empty list `[]` means that there is none, see
    [Common problems](#common-problems).
-4. Leave out `demo=True`:
+4. Read the picture on its scope screen, and measure channel 1:
 
    ```python
    from labor_scope import Scope
@@ -125,20 +82,49 @@ On the Scope, channel 1 is the input IN1 and channel 2 is IN2. Channel 3 has no 
 the Labor, so its height follows the volume knob there. Only connect signals of the Labor between -10 and
 +10 V, so not its 12 V supplies.
 
-To use the same program with and without a Scope, as the examples below do:
+## First steps
+
+*Needs version 2.*
+
+Save this as `first.py` in your folder:
 
 ```python
-import sys
-
 from labor_scope import Scope
 
-scope = Scope(demo="--demo" in sys.argv)
+with Scope() as scope:
+    take = scope.record(2.0)
+
+print(take.volts.shape)
+for channel in take.measure():
+    print(channel)
 ```
+
+Run it with `python first.py`. After two seconds you see something like this, here with a sine, a sawtooth and a very
+slow wave:
+
+```text
+(3, 96096)
+Measurement(min=-4.999, max=4.999, peak_to_peak=9.998, mean=0.000, rms=3.142, frequency=440.000, clipped=False)
+Measurement(min=-4.000, max=3.999, peak_to_peak=7.999, mean=0.002, rms=2.309, frequency=220.000, clipped=False)
+Measurement(min=1.000, max=2.999, peak_to_peak=1.999, mean=2.000, rms=2.121, frequency=None, clipped=False)
+```
+
+What happens here:
+
+- `with Scope() as scope:` opens the connection to the Scope. At the end of the `with` block the connection
+  closes by itself, also after an error.
+- `scope.record(2.0)` waits two seconds and gives back every sample. A sample is one reading of the voltage.
+- `take.volts` has a row for each of the 3 channels, with 96096 samples in it.
+- `take.measure()` measures each channel. Volts and hertz. The third has no frequency (`None`), because its wave is
+  too slow for two seconds.
+
+Python counts from 0. So `take.volts[0]` and `take.measure()[0]` are channel 1. The settings count from 1 as on
+the Scope: `range1` is channel 1.
 
 ## Programs to start from
 
-They are in [examples](../rust/labor-scope-python/examples). Copy one to your folder and change what you like. Each
-works with `--demo`, and without it with a Scope that has version 2.
+They are in [examples](../rust/labor-scope-python/examples). Copy one to your folder and change what you like. They
+need version 2.
 
 | Program | What it does | Also needs |
 |---|---|---|
@@ -147,11 +133,11 @@ works with `--demo`, and without it with a Scope that has version 2.
 | [spectrum.py](../rust/labor-scope-python/examples/spectrum.py) | prints the strongest frequencies of a channel | |
 
     python -m pip install matplotlib
-    python plot.py --demo
-    python log_voltage.py --demo
-    python spectrum.py 2 --demo
+    python plot.py
+    python log_voltage.py
+    python spectrum.py 2
 
-The last one shows the tones in the sawtooth on channel 2:
+The last one shows the tones on channel 2, here in a sawtooth:
 
 ```text
    220.0 Hz  2.546 V
@@ -170,7 +156,7 @@ The last one shows the tones in the sawtooth on channel 2:
 ```python
 from labor_scope import Scope
 
-scope = Scope(demo=True)
+scope = Scope()
 print(scope.settings["time"], scope.settings["range1"])
 for name, value in scope.settings.items():
     print(name, "=", value)
@@ -330,7 +316,6 @@ print(now["time"])
 - Loading also opens the measuring screen that belongs to the state.
 - `width`, `brightness`, `dim`, `screensaver`, `fine-time` and `trigger-off` are not in a state.
 - Do not save or load a state during a recording: the Scope misses samples meanwhile.
-- The states of the demo are gone when it closes.
 
 ## The picture of the scope screen
 
@@ -340,7 +325,7 @@ measurements a [recording](#recording) is better.
 ```python
 from labor_scope import Scope
 
-scope = Scope(demo=True)
+scope = Scope()
 picture = scope.read()
 print(picture.low.shape, picture.high.shape, picture.time.shape)
 print("channel 2, first column:", picture.low[1, 0], "to", picture.high[1, 0], "volts")
@@ -396,7 +381,7 @@ volts are those at the inputs: the range, the offset and the coupling do not cha
 ```python
 from labor_scope import Scope
 
-scope = Scope(demo=True)
+scope = Scope()
 take = scope.record(0.5)
 print(take.volts.shape, take.rate, take.gaps)
 print(take.time[:3])
@@ -453,7 +438,7 @@ A file is never replaced, unless you ask for it with `overwrite=True`. Otherwise
 ```python
 from labor_scope import Scope
 
-scope = Scope(demo=True)
+scope = Scope()
 for block in scope.stream():
     if block.volts[2].max() > 2.5:
         print("channel 3 is above 2.5 V after", round(block.time[-1], 1), "seconds")
@@ -498,7 +483,7 @@ are filled in, and just before sample 315 an unknown number is missing.
 ```python
 from labor_scope import Scope
 
-take = Scope(demo=True).record(0.1)
+take = Scope().record(0.1)
 for index, missing in take.gaps:
     if missing is None:
         print("the Scope missed some before", take.time[index])
@@ -546,7 +531,7 @@ import numpy as np
 
 from labor_scope import Scope
 
-take = Scope(demo=True).record(0.1)
+take = Scope().record(0.1)
 take.save("short.wav")
 take.save("short.csv")
 
@@ -574,7 +559,7 @@ import numpy as np
 
 from labor_scope import Scope
 
-scope = Scope(demo=True)
+scope = Scope()
 take = scope.record(1.0)
 one, two, three = take.volts
 
@@ -616,7 +601,7 @@ That firmware sends its picture without saying how it is set. So look at the Sco
 ```python
 from labor_scope import Scope
 
-scope = Scope(demo=True)
+scope = Scope()
 picture = scope.read(range=("5V", "500mV", "1V"), offset=0, time=10, width=256)
 ```
 
@@ -628,7 +613,7 @@ picture = scope.read(range=("5V", "500mV", "1V"), offset=0, time=10, width=256)
 | `width` | 128, 256 or 512, for Scope Width x1, x2 or x4 | as the picture shows |
 
 One value of `range` or `offset` is for all channels. For different ones give three. If they are not the same as on the
-Scope, the volts and the seconds are wrong, without an error. With version 2, and in the demo, the library knows
+Scope, the volts and the seconds are wrong, without an error. With version 2 the library knows
 better and ignores them.
 
 - If the Scope is stopped, give the settings as they were when it stopped.
@@ -658,9 +643,10 @@ better and ignores them.
 |---|---|
 | `No Labor Scope found.` | Is the Scope on? Does the cable also carry data? Some only charge. |
 | `More than one Labor Scope found. Choose a port` | Give one of the names in the message: `Scope("COM7")`. |
-| `Cannot open COM7. Is another program using the Scope?` | Close the other program, such as the window of `labor-scope`, or a Python that is still open. Or the name is wrong: try `find()`. |
+| `Cannot open COM7. Is another program using the Scope?` | Close the other program, such as an older `labor-scope` or a serial monitor. With the original firmware also a Python that is still open. Or the name is wrong: try `find()`. |
 | `Your user may not use serial ports.` on Linux | `sudo usermod -aG dialout $USER`, and log in again. On some systems the group is `uucp`. |
 | `The Scope does not answer.` or `The connection to the Scope is lost.` | Check the cable. Close this `Scope` and open a new one. |
+| `The connection to the Scope has ended.` | The Scope is off or unplugged. Or it was shared by another program, such as the window, and that has closed. Close this `Scope` and open a new one. |
 
 **While using it**
 
@@ -688,6 +674,28 @@ try:
         print(scope.read().measure())
 except ConnectionError as error:
     print("No connection:", error)
+```
+
+## Test without a Scope
+
+`Scope(demo=True)` makes up signals. That is for testing your program, for example on a computer without a Scope.
+
+The made-up signals are a sine of 440 Hz on channel 1 that slowly gets louder and softer, a sawtooth of 220 Hz
+from -4 to 4 V on channel 2, and a slow wave from 1 to 3 V on channel 3. A made-up recording always starts at
+the same point, so it is the same every time.
+
+It does what version 2 does, so it also has all settings and states. It is a little simpler: for example,
+it never misses a sample, takes any whole number as the time, and ignores the trigger and AC coupling. Its states
+are gone when it closes.
+
+To use the same program with and without a Scope, as the examples do with `--demo`:
+
+```python
+import sys
+
+from labor_scope import Scope
+
+scope = Scope(demo="--demo" in sys.argv)
 ```
 
 ## Reference

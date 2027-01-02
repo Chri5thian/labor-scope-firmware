@@ -9,8 +9,7 @@ EDU DIY Labor. For Windows, macOS and Linux, free and open source.
 ## Start here
 
 1. [Install it](../docs/install.md). For now there is [a beta](../docs/install.md#the-beta).
-2. Try it without a Scope: `labor-scope --demo` opens the window with made-up signals.
-3. Connect the Scope with a USB cable, and open [the window](../docs/window.md).
+2. Connect the Scope with a USB cable, and open [the window](../docs/window.md).
 
 You do not have to change anything on your Scope. With its original firmware you get the live picture, the measurements and
 separate pictures in a file. [Version 2 of the firmware](../README.md#which-firmware-can-do-what) adds the other

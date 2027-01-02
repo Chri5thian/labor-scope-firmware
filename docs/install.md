@@ -50,7 +50,7 @@ On Debian and Ubuntu the `.deb` is better: that also puts it in the menu, and le
    Smart App Control is on: that refuses every program that is not signed.
 2. Follow the steps. It installs for you only and asks for no administrator. The plugin for music programs is one of the
    choices.
-3. Open "Labor Scope" in the Start menu. "Labor Scope (demo)" shows made-up signals, without a Scope.
+3. Connect the Scope, and open "Labor Scope" in the Start menu.
 
 Or in PowerShell, which does the same without questions:
 
@@ -176,17 +176,13 @@ The library `labor_scope` is a package of its own. It does not need the program,
    a Mac with Intel, take one of the two ways below. All of them also install numpy, which it needs.
    With [uv](https://docs.astral.sh/uv/) you do not need step 2: `uv add labor-scope` in your project. For
    the beta that line is longer, see below.
-4. **See whether it works**, without a Scope:
+4. **See whether it works**, with the Scope connected:
 
    ```sh
-   python -c "from labor_scope import Scope; print(Scope(demo=True).read().measure()[0])"
+   python -c "from labor_scope import find; print(find())"
    ```
 
-   This measures a made-up sine wave. The voltages can differ a little each time:
-
-   ```text
-   Measurement(min=-4.026, max=4.027, peak_to_peak=8.053, mean=-0.006, rms=2.885, frequency=440.000, clipped=False)
-   ```
+   This shows the port of your Scope, such as `['COM7']`, or `[]` if there is none.
 
 Then go on with [the Python library](python.md).
 
@@ -213,7 +209,7 @@ Windows:
 
 ```sh
 uv add "labor-scope @ https://github.com/Chri5thian/labor-scope-firmware/releases/download/v2.0.0-beta.1/labor_scope-2.0.0b1-cp310-abi3-win_amd64.whl"
-uv run python -c "from labor_scope import Scope; print(Scope(demo=True).read().measure()[0])"
+uv run python -c "from labor_scope import find; print(find())"
 ```
 
 uv remembers that address. So for a newer version first type `uv remove labor-scope`, and then add it again.
@@ -256,9 +252,9 @@ On Windows you can only choose the version: type `$env:LABOR_SCOPE_VERSION = 'v2
 
 ```sh
 labor-scope --version
-labor-scope measure --demo    # numbers of made-up signals
-labor-scope --demo            # the window with made-up signals
-labor-scope list              # the connected Scopes
+labor-scope list        # the connected Scopes
+labor-scope measure     # the channels in numbers
+labor-scope             # the window
 ```
 
 If the terminal does not know `labor-scope`, or the Scope is not found, see

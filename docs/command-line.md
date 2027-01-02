@@ -2,10 +2,9 @@
 
 Each command does one task and ends. That is useful for a quick look, and for scripts.
 
-    labor-scope measure --demo
+    labor-scope measure
 
-Every example on this page also works with `--demo`, without a Scope: the signals are made up. Each command
-then starts anew, so a setting that you changed or a state that you saved is forgotten at the next one.
+The numbers on this page are examples.
 
 If you do not have the program yet: [install it](install.md). If the terminal does not know `labor-scope`, see
 [here](troubleshooting.md#the-terminal-does-not-know-labor-scope).
@@ -42,8 +41,8 @@ all of that in one text, such as for `labor-scope man > manual.txt`. After an in
 
 | Option | What it does |
 |---|---|
-| `--demo` | uses made-up signals instead of a Scope |
 | `--port COM7` | which Scope, if more than one is connected. `list` shows the names |
+| `--demo` | for a test without a Scope: made-up signals, and every command starts anew |
 
 The next four are only for the original firmware, which does not send its settings. Give what the Scope is set
 to, or the volts and times are wrong. Version 2 says it itself, and then these do nothing.
@@ -64,14 +63,14 @@ to, or the volts and times are wrong. Version 2 says it itself, and then these d
     > labor-scope list
     COM7
 
-The name of the port is different on each computer. This command only looks for real Scopes, also with `--demo`.
+The name of the port is different on each computer.
 
 ### measure
 
 Measures the picture of the scope screen as it is now. With version 2 the Scope makes new ones on every screen, and
 with the original firmware only while its own scope screen is open.
 
-    > labor-scope measure --demo
+    > labor-scope measure
     Channel       Min       Max      Mean       P-P       RMS   Frequency
           1  -4.026 V   4.027 V  -0.006 V   8.053 V   2.885 V    440.0 Hz
           2  -4.000 V   3.985 V  -0.003 V   7.985 V   2.486 V    219.9 Hz
@@ -86,7 +85,7 @@ Range allows: choose a larger one.
 Measures for a second, or for as long as you say with `--seconds`. Ctrl+C stops earlier. Works on every screen of
 the Scope, and the Range, offset and coupling do not count.
 
-    > labor-scope voltmeter --seconds 3 --demo
+    > labor-scope voltmeter --seconds 3
     Channel       Mean     Lowest    Highest        RMS     Lowest    Highest
           1    0.004 V   -0.004 V    0.005 V    2.559 V    2.123 V    3.531 V
           2    0.000 V   -0.001 V    0.000 V    2.310 V    2.307 V    2.310 V
@@ -97,7 +96,7 @@ the mean and the RMS while it looked. For the lowest and highest point of a wave
 
 ### spectrum
 
-    > labor-scope spectrum --demo
+    > labor-scope spectrum
     Channel         Strongest            Second             Third            Fourth
           1   437.8 Hz 4.39 V                 -                 -                 -
           2   222.7 Hz 2.40 V   437.9 Hz 1.17 V   659.7 Hz 0.85 V   883.1 Hz 0.62 V
@@ -108,7 +107,7 @@ steps smaller. For the exact pitch of one tone use `tuner`.
 
 ### tuner
 
-    > labor-scope tuner --demo
+    > labor-scope tuner
     Channel        Note       Cents   Frequency
           1          A4          +0   440.00 Hz
           2          A3          +0   220.00 Hz
@@ -122,14 +121,14 @@ does not, try `labor-scope set coupling=ac`. It takes 1 to 10 seconds.
 Saves the points of the figure: one channel to the right, another one up. The settings `lissajous-axes` and
 `lissajous-time` say which channels and how long.
 
-    > labor-scope lissajous figure.csv --demo
+    > labor-scope lissajous figure.csv
     Saved 500 points of 0.010 seconds to figure.csv
 
 ## Save and record
 
 None of these replaces a file, unless you add `--overwrite`:
 
-    > labor-scope save picture.csv --demo
+    > labor-scope save picture.csv
     Cannot write picture.csv: it already exists.
 
 ### save
@@ -137,7 +136,7 @@ None of these replaces a file, unless you add `--overwrite`:
 Saves the picture that the Scope shows now. A name that ends in `.wav` gives a WAV file, every other name a CSV
 file, whatever it ends in. This also counts for `record`.
 
-    > labor-scope save picture.csv --demo
+    > labor-scope save picture.csv
     Saved picture.csv
 
 ### record
@@ -145,7 +144,7 @@ file, whatever it ends in. This also counts for `record`.
     labor-scope record take.wav                 # until you press Ctrl+C
     labor-scope record take.csv --seconds 10    # for 10 seconds, at most 86400 (a day)
 
-    > labor-scope record take.wav --seconds 2 --demo
+    > labor-scope record take.wav --seconds 2
     Saved 2.0 seconds to take.wav
 
 - **Version 2** records every sample of all channels, 48048 a second, whatever screen is open. The volts are
@@ -165,7 +164,7 @@ These need version 2. The Scope changes at once.
 
 ### settings
 
-    > labor-scope settings --demo
+    > labor-scope settings
     Scope screen
       run                running
       time               1ms
@@ -181,19 +180,19 @@ These need version 2. The Scope changes at once.
 
 One or more settings at a time, each with its name, `=` and the new value.
 
-    > labor-scope set time=5 range2=500mV --demo
+    > labor-scope set time=5 range2=500mV
     time=5ms
     range2=500mV
 
 The answer is what the Scope has now. If it does not have a value, it takes the nearest one and says so:
 
-    > labor-scope set brightness=200 --demo
+    > labor-scope set brightness=200
     brightness=100%
     brightness: the Scope cannot do 200% now, so it took 100%.
 
 Names that end in 1 also exist with 2 and 3, for the other channels. Without a number they are for all three:
 
-    > labor-scope set range=1V --demo
+    > labor-scope set range=1V
     range1=1V
     range2=1V
     range3=1V
@@ -263,8 +262,7 @@ This shows all names with their values:
 [What each setting does](python.md#all-settings) is on the page of the Python library: it has the same settings. Two
 things to know:
 
-- With `fine-time=off` the Time goes in steps: 1, 2, 5, 10, 20 and so on. Only the made-up Scope of `--demo` takes the
-  times in between.
+- With `fine-time=off` the Time goes in steps: 1, 2, 5, 10, 20 and so on.
 - How far `scroll` goes depends on `width`: 192 to both sides at 512, 64 at 256, and not at all at 128.
 
 Calibrating and the factory reset are only
@@ -272,9 +270,9 @@ on the Scope itself.
 
 ### screen
 
-    > labor-scope screen --demo
+    > labor-scope screen
     scope
-    > labor-scope screen tuner --demo
+    > labor-scope screen tuner
     screen=tuner
 
 The names are scope, lissajous, spectrum, voltmeter, tuner, state, settings and menu.
@@ -290,7 +288,7 @@ The Scope has 8 places to keep the settings of its measuring screens. They stay 
 
 `state list` tells for all eight whether they are empty:
 
-    > labor-scope state list --demo
+    > labor-scope state list
     1 empty
     2 empty
     ...
@@ -356,15 +354,15 @@ One line for each point, from old to new, in volts. The names tell which channel
 
 What you get (shortened):
 
-    > labor-scope measure --demo --json
+    > labor-scope measure --json
     {"torn":false,"channels":[{"min":-4.026,"max":4.027,"peak_to_peak":8.053,"mean":-0.006,
     "rms":2.885,"frequency":440.0,"clipped":false}, ...]}
 
-    > labor-scope tuner --demo --json
+    > labor-scope tuner --json
     {"channels":[{"hertz":440.0,"name":"A4","cents":0},{"hertz":220.0,"name":"A3","cents":0},null],
     "missing":false}
 
-    > labor-scope settings --demo --json
+    > labor-scope settings --json
     {"brightness":"70%","channel":"1","coupling1":"dc", ... ,"time":"1ms", ... ,"width":"512"}
 
 The channels are in order: the first is channel 1. `null` means that it could not be measured. `clipped` means that
@@ -374,7 +372,7 @@ them in `hertz_per_step`.
 
 An example for PowerShell, which shows the highest voltage of channel 1:
 
-    $m = labor-scope measure --demo --json | ConvertFrom-Json
+    $m = labor-scope measure --json | ConvertFrom-Json
     $m.channels[0].max
 
 For more than a few commands, the [Python library](python.md) is easier: it keeps the

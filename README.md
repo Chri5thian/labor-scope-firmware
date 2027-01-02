@@ -14,7 +14,7 @@ own risk.
 This firmware on a [Labor Scope](https://www.ericasynths.lv/edu-diy-labor-scope-3236/), board v4.0.
 
 You do not need to change anything on your Scope to start. The programs for the computer also work with
-the original firmware, and without a Scope, with made-up signals.
+the original firmware.
 
 ## What is included
 
@@ -41,12 +41,7 @@ Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md),
 
 1. **Install the program.** [docs/install.md](docs/install.md) has the steps for Windows, macOS and Linux, with an
    installer or with one command in a terminal. For now there is [a beta](docs/install.md#the-beta).
-2. **Try it without a Scope.** On Windows open "Labor Scope (demo)" in the Start menu. Or open a new terminal and
-   type this. It opens the window with made-up signals:
-
-       labor-scope --demo
-
-3. **Connect the Scope** to the computer with a USB cable, and switch it on. This shows whether the
+2. **Connect the Scope** to the computer with a USB cable, and switch it on. This shows whether the
    computer finds it. The name of the port is different on each computer.
 
    ```
@@ -54,8 +49,8 @@ Something does not work? See [docs/troubleshooting.md](docs/troubleshooting.md),
    COM7
    ```
 
-4. **Open the window:** open Labor Scope like any other program, or type `labor-scope` without anything behind it.
-5. **With the original firmware:** open the scope screen on the Scope, and turn the knobs Range, Offset and
+3. **Open the window:** open Labor Scope like any other program, or type `labor-scope` without anything behind it.
+4. **With the original firmware:** open the scope screen on the Scope, and turn the knobs Range, Offset and
    Time in the window to what the Scope has. That firmware does not send its settings, so otherwise the
    volts and times are wrong.
 
@@ -68,7 +63,7 @@ If you unpacked the program instead of installing it, or dragged it to Applicati
 
 ![The terminal view with the spectrum of three channels](terminal.png)
 
-Both pictures show the made-up signals of `--demo`.
+The signals in both pictures are examples.
 
 Channel 3 has no input of its own: it is the audio output of the Labor, so its height follows the volume
 there. That output only passes changes, so a steady voltage such as a CV does not show there, also with the coupling on DC.
@@ -108,7 +103,7 @@ With version 2, on the same Scope: all screens, the settings in both directions,
 recordings of every sample. The repairs of the calibration, the factory reset, the tuner below 1 Hz and the long averages,
 [see below](#known-differences-from-the-original), have only been tested on the computer itself so far.
 
-All of this was on Windows 11. On macOS and Linux the programs have only run with made-up signals yet.
+All of this was on Windows 11. On macOS and Linux the programs have not been tried with a real Scope yet.
 
 ### Downloads
 
@@ -127,9 +122,9 @@ With [Rust](https://rustup.rs), to try it without installing:
 
     git clone https://github.com/Chri5thian/labor-scope-firmware
     cd labor-scope-firmware/rust/labor-scope
-    cargo run --release -- --demo
+    cargo run --release
 
-What you type behind `--` goes to the program, such as `cargo run --release -- measure --demo`. The finished program is
+What you type behind `--` goes to the program, such as `cargo run --release -- measure`. The finished program is
 in `target/release`. [docs/install.md](docs/install.md#build-it-yourself) has what your system needs for this, and how to
 install it.
 

@@ -5,8 +5,7 @@ computer without a desktop.
 
 ![The terminal view with the spectrum of three channels](../terminal.png)
 
-    labor-scope watch --demo      # with made-up signals, without a Scope
-    labor-scope watch             # with a connected Scope
+    labor-scope watch
 
 No program yet? [Install it](install.md). On a Linux without a desktop take the command with `curl` there: it installs the
 version without the window. In the packed file that one is called `labor-scope-terminal`.

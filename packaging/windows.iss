@@ -38,9 +38,12 @@ Source: "{#Files}\*"; DestDir: "{app}"; Excludes: "*.clap"; Flags: ignoreversion
 Source: "{#Files}\Labor Scope In.clap"; DestDir: "{localappdata}\Programs\Common\CLAP"; Flags: ignoreversion; Tasks: plugin
 Source: "..\rust\labor-scope\icon.ico"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; Of the first beta.
+Type: files; Name: "{autoprograms}\Labor Scope (demo).lnk"
+
 [Icons]
 Name: "{autoprograms}\Labor Scope"; Filename: "{app}\labor-scope.exe"; IconFilename: "{app}\icon.ico"
-Name: "{autoprograms}\Labor Scope (demo)"; Filename: "{app}\labor-scope.exe"; Parameters: "--demo"; IconFilename: "{app}\icon.ico"
 Name: "{autodesktop}\Labor Scope"; Filename: "{app}\labor-scope.exe"; IconFilename: "{app}\icon.ico"; Tasks: desktop
 
 [Run]

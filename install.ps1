@@ -25,7 +25,7 @@
         if (-not $line -or ($line -split ' ')[0] -ne $found) { throw 'The checksum is wrong. Nothing was installed.' }
         $setup = Start-Process (Join-Path $new $file) '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
         if ($setup.ExitCode) { throw "The setup ended with code $($setup.ExitCode)." }
-        Write-Host 'Installed. Open "Labor Scope" in the Start menu, or a new terminal and type: labor-scope --demo'
+        Write-Host 'Installed. Connect the Scope and open "Labor Scope" in the Start menu.'
         Write-Host 'To remove it: Settings, Apps, Labor Scope.'
     } finally {
         Remove-Item $new -Recurse -Force

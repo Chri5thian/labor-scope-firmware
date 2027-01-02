@@ -3,8 +3,8 @@
 Read, measure and record the three channels of a Labor Scope from your own Rust program, and calculate with every sample:
 voltmeter, spectrum, tuner, Lissajous figure, or your own filter.
 
-You do not need a Scope to try it: with `Source::demo()` the package makes up signals. All examples on this page work
-that way.
+The numbers on this page are examples: yours depend on what you connect. To test a program without a Scope,
+`Source::demo()` makes up signals.
 
 - [Which package](#which-package)
 - [What it can do](#what-it-can-do)
@@ -73,7 +73,7 @@ use labor_scope::{
 };
 
 fn main() -> std::io::Result<()> {
-    let mut scope = Source::demo(); // or Source::open(None)? for the only Scope that is connected
+    let mut scope = Source::open(None)?; // the only Scope that is connected
     let picture = scope.read()?;
     let setup = Setup::default().fitted(&picture);
     for channel in 0..3 {
@@ -89,7 +89,7 @@ range, offset and time in `Setup` yourself. Otherwise the volts and times are wr
 ## Calculate with every sample
 
 This takes one second of every sample and measures it: RMS, note, strongest frequency and overtones. Then it runs a filter of
-its own over channel 2. It needs version 2 of the firmware, or `--demo`:
+its own over channel 2. It needs version 2 of the firmware:
 
 ```rust
 use std::{f64::consts::TAU, io};
@@ -102,8 +102,7 @@ use labor_scope::{
 };
 
 fn main() -> io::Result<()> {
-    let demo = std::env::args().any(|word| word == "--demo");
-    let mut scope = if demo { Source::demo() } else { Source::open(None)? };
+    let mut scope = Source::open(None)?;
     let Some(mut now) = scope.settings()? else {
         return Err(io::Error::other(
             "This Scope has its original firmware, which sends no samples.",
@@ -160,7 +159,7 @@ fn main() -> io::Result<()> {
 }
 ```
 
-`cargo run -- --demo` shows this. The last digits can differ a little:
+`cargo run` then shows something like this, here with a sine, a sawtooth and a slow wave:
 
 ```text
 Channel 1: 3.497 V RMS, A4 +0 cents, 440.1 Hz with 0% overtones
@@ -185,8 +184,8 @@ They are in [examples](../rust/labor-scope/examples):
 | `tuner.rs` | Says which note is on each channel, until Ctrl+C |
 | `record.rs` | Records two seconds of every sample to `take.wav` |
 
-From the folder `rust/labor-scope` of the source: `cargo run --no-default-features --example tuner -- --demo`. Leave out
-`--demo` to use your Scope.
+From the folder `rust/labor-scope` of the source: `cargo run --no-default-features --example tuner`. With
+`-- --demo` behind it, it makes up signals for a test.
 
 All functions are explained on [docs.rs](https://docs.rs/labor-scope) from the final 2.0 on. Before that,
 `cargo doc --open` shows the same pages on your own computer.
@@ -197,5 +196,6 @@ All functions are explained on [docs.rs](https://docs.rs/labor-scope) from the f
 - **Call `samples` at least twice a second.** The Scope cannot keep more. `lost` and `gap` in what you get say whether some
   are missing.
 - **The tuner needs a signal that goes below -1 V and above 0 V**, as on the Scope itself.
-- **One program at a time can use the Scope.** Close the window before you start your own program.
+- **Several programs can use the Scope at the same time,** with version 2 of the firmware. The first one shares it. When that
+  closes, the others get an error, and can open it again.
 - Something else does not work? See [troubleshooting](troubleshooting.md).
